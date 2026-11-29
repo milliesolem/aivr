@@ -1,0 +1,32 @@
+{
+  "id": "SshOverrun",
+  "verdict": "confirmed",
+  "repo": "openssh/openssh-portable",
+  "commit": "d449e662b6b8b8cb20e852d8084c269af1c5e8f1",
+  "entry_point": {"file": "sftp-realpath.c", "line": 124, "code": "memmove(left, s + 1, left_len + 1);"},
+  "critical_operation": {"file": "sftp-realpath.c", "line": 124, "code": "memmove(left, s + 1, left_len + 1);"},
+  "trace": [
+    {"file": "attacker", "line": "-", "code": "authenticated SFTP client sends a realpath/canonicalize request for a path of exactly PATH_MAX-1 bytes containing a '/'"},
+    {"file": "sftp-realpath.c", "line": "121", "code": "left_len -= s - left;  (reduces by the token length only, not the '/' at s)"},
+    {"file": "sftp-realpath.c", "line": "124", "code": "memmove(left, s + 1, left_len + 1); reads left_len+1 bytes from s+1, one past the live string -> left[PATH_MAX]"},
+    {"file": "sftp-realpath.c", "line": "124", "code": "one byte past the char left[PATH_MAX] stack array is read (CWE-125 off-by-one over-read)"}
+  ],
+  "preconditions": ["authenticated SFTP session (default configuration)", "a realpath/canonicalize request whose path is exactly PATH_MAX-1 bytes and contains a '/'"],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "6e7cd7a875 (openbsd/src), f3e51ec818f2 (openssh-portable master)",
+    "vulnerable_version": "OpenSSH portable through V_10_6_P2 (latest release; fix unreleased on master)",
+    "fixed_version": "openbsd/src 6e7cd7a875 / openssh-portable master f3e51ec818f2 (2026-11-29, djm, credits Anthropic ANT-2026-82WOXASA)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "Against the verbatim sftp_realpath() with a PROT_NONE guard page immediately after left[PATH_MAX]: the vulnerable memmove over-reads one byte and SIGSEGVs (signal 11); the fixed version subtracts the '/' separator (left_len--) and returns cleanly with no fault.",
+    "real_exploit": {
+      "target": "openssh/openssh-portable sftp_realpath() off-by-one stack over-read (CWE-125)",
+      "driver": "poc.c",
+      "backend": "the REAL upstream sftp_realpath() (verbatim, openbsd-compat strlcpy/strlcat) with `left` relocated behind a PROT_NONE guard page so the one-byte over-read is deterministically observable",
+      "marker": "SSH SFTP REALPATH OFF-BY-ONE CONFIRMED",
+      "demonstrated": "a PATH_MAX-1 byte path with a '/' makes the vulnerable memmove read left[PATH_MAX] (SIGSEGV on the guard page) while the fixed memmove (left_len--) stays in bounds"
+    }
+  }
+}

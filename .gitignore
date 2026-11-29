@@ -10,6 +10,11 @@ __pycache__/
 build/
 *.class
 lib/
+# vendored picomatch source (CVE-2026-138148) — the PoC needs its lib/ verbatim
+!CVE-2026-138148/vendor/picomatch-vuln/lib/
+!CVE-2026-138148/vendor/picomatch-vuln/lib/**
+!CVE-2026-138148/vendor/picomatch-fixed/lib/
+!CVE-2026-138148/vendor/picomatch-fixed/lib/**
 target/
 rsa_crash_vuln
 rsa_crash_fixed
