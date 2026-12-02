@@ -1,0 +1,44 @@
+{
+  "id": "CiliumRabbit",
+  "verdict": "confirmed",
+  "repo": "cilium/cilium",
+  "commit": "86118f1c2e788b2bb0d47925bf2f22d2bb619b05",
+  "entry_point": {
+    "file": "pkg/policy/api/rule_validation.go",
+    "line": 824,
+    "code": "if len(c.CIDRGroupRef) > 0 || c.CIDRGroupSelector.LabelSelector != nil {"
+  },
+  "critical_operation": {
+    "file": "pkg/policy/types/selector.go",
+    "line": 445,
+    "code": "panic(fmt.Sprintf(\"%q is not a CIDR: %v\", exCIDR, err))"
+  },
+  "trace": [
+    {"file": "attacker", "line": "-", "code": "submits a CiliumNetworkPolicy / CiliumClusterwideNetworkPolicy with egress.toCIDRSet[].cidrGroupRef (or cidrGroupSelector) and a malformed except CIDR '10.0.0.0/08'"},
+    {"file": "pkg/policy/api/rule_validation.go", "line": "824-830", "code": "CIDRRule.Validate() early-returns nil for cidrGroupRef/cidrGroupSelector rules, skipping ExceptCIDRs validation -> policy marked VALID=True"},
+    {"file": "pkg/policy/types/selector.go", "line": "469-474", "code": "newCIDRRuleSelector() passes rule.ExceptCIDRs into newCIDRSelectorFromLabel()"},
+    {"file": "pkg/labels/cidr.go", "line": "83-99", "code": "IPStringToLabel() calls netip.ParsePrefix('10.0.0.0/08') which errors: bad bits after slash: \"08\""},
+    {"file": "pkg/policy/types/selector.go", "line": "445", "code": "panic(fmt.Sprintf(\"%q is not a CIDR: %v\", exCIDR, err)) -> cilium-agent policy-watcher goroutine panics and the agent CrashLoops"}
+  ],
+  "preconditions": [
+    "Kubernetes cluster running Cilium as CNI (cilium-agent DaemonSet, one per node)",
+    "attacker holds namespace-scoped permission to create CiliumNetworkPolicy (or cluster-scoped for CiliumClusterwideNetworkPolicy); the companion fix 05043b7 covers the standard NetworkPolicy ipBlock path (k8s < 1.36)"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "86118f1c2e788b2bb0d47925bf2f22d2bb619b05",
+    "vulnerable_version": "v1.20.5 (latest release, 2026-11-17; fix merged 2026-11-30, unreleased)",
+    "fixed_version": "main @ 86118f1c2e78 (2026-11-30); companion fix 05043b7e180a for the k8s NetworkPolicy ipBlock path",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The malicious rule (cidrGroupRef=any-group, except=[10.0.0.0/08]) passes the vulnerable Validate() (returns nil => VALID=True), then panics in newCIDRSelectorFromRequirements() with the exact upstream message '... netip.ParsePrefix(\"10.0.0.0/08\"): bad bits after slash: \"08\"'; the fixed Validate() rejects the same rule at admission with 'invalid except CIDR ...'.",
+    "real_exploit": {
+      "target": "cilium/cilium cilium-agent v1.20.5 (pkg/policy/api/rule_validation.go, pkg/policy/types/selector.go, pkg/labels/cidr.go)",
+      "driver": "exploit.go",
+      "backend": "faithfully emulated port of the exact vulnerable Cilium v1.20.5 functions CIDRRule.Validate(), newCIDRSelectorFromRequirements() and IPStringToLabel(), compiled with Go 1.24 (stdlib only, no deps)",
+      "marker": "bad bits after slash: \"08\"",
+      "demonstrated": "a malformed policy CIDR passes admission then panics during policy-entry conversion (reproducing the exact cilium-agent crash), while the fixed code rejects the same policy at admission"
+    }
+  }
+}

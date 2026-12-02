@@ -77,3 +77,7 @@ nodes.conf
 redis.log
 evil.jar
 marker.txt
+poc/CVE-2026-138445/node_modules/
+
+# CVE-2026-108122 compiled binary (rebuilt by run.sh)
+CVE-2026-108122/poc_bin
