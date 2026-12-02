@@ -81,3 +81,7 @@ poc/CVE-2026-138445/node_modules/
 
 # CVE-2026-108122 compiled binary (rebuilt by run.sh)
 CVE-2026-108122/poc_bin
+
+# CVE-2026-132784 runtime artifacts (jars/classes rebuilt by run.sh)
+CVE-2026-132784/lib/
+CVE-2026-132784/build/
