@@ -85,3 +85,6 @@ CVE-2026-108122/poc_bin
 # CVE-2026-132784 runtime artifacts (jars/classes rebuilt by run.sh)
 CVE-2026-132784/lib/
 CVE-2026-132784/build/
+
+# SslGhost (OpenSSL UAF PoC) compiled binary
+SslGhost/exploit

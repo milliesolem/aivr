@@ -1,0 +1,46 @@
+{
+  "id": "SslGhost",
+  "verdict": "confirmed",
+  "repo": "openssl/openssl",
+  "commit": "45e844fa2a14ec92d146bd8f5778ac130b6625fb",
+  "entry_point": {
+    "file": "ssl/statem/extensions.c",
+    "line": 943,
+    "code": "SSL_CTX *sctx = SSL_CONNECTION_GET_CTX(s);"
+  },
+  "critical_operation": {
+    "file": "ssl/statem/extensions.c",
+    "line": 985,
+    "code": "ssl_tsan_counter(sctx, &sctx->stats.sess_accept);"
+  },
+  "trace": [
+    {
+      "file": "ssl/statem/extensions.c",
+      "line": "951-953",
+      "code": "if (sctx->ext.servername_cb != NULL) ret = sctx->ext.servername_cb(ussl, &altmp, sctx->ext.servername_arg);"
+    },
+    {
+      "file": "ssl/statem/extensions.c",
+      "line": "984-986",
+      "code": "if (SSL_IS_FIRST_HANDSHAKE(s) && sctx != s->session_ctx && s->hello_retry_request == SSL_HRR_NONE) { ssl_tsan_counter(sctx, &sctx->stats.sess_accept); ... }"
+    }
+  ],
+  "preconditions": ["application uses SSL_CTX_set_tlsext_servername_callback whose callback calls SSL_set_SSL_CTX to switch context", "connection holds the last reference to the old SSL_CTX"],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:L",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "8e317e44e103e2d3e2e0bf6e594199189fe0b26b",
+    "vulnerable_version": "3.5.9",
+    "fixed_version": "unreleased (master)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "Real OpenSSL 3.5.9: a full TLS handshake with a servername callback that swaps the SSL_CTX frees the old context mid-handshake (ex_data free callback fires) and final_server_name() then writes through the dangling sctx pointer; the freed block is observed written after free.",
+    "real_exploit": {
+      "target": "OpenSSL 3.5.9 (system libssl.so.3) — ssl/statem/extensions.c final_server_name()",
+      "driver": "exploit.c",
+      "backend": "Real OpenSSL 3.5.9 TLS stack (in-memory BIO handshake between a real server and client SSL object)",
+      "marker": "UAF CONFIRMED",
+      "demonstrated": "the servername callback's SSL_set_SSL_CTX() switch drops the connection's last reference and frees the old SSL_CTX mid-handshake (proven by an ex_data free callback), and the vulnerable final_server_name() then dereferences the dangling sctx pointer."
+    }
+  }
+}
