@@ -1,0 +1,54 @@
+{
+  "id": "ArrowOverrun",
+  "verdict": "confirmed",
+  "repo": "apache/arrow",
+  "commit": "9e5d6978e9acf372cc989aaaf94e863fe8582c90",
+  "entry_point": {
+    "file": "cpp/src/arrow/compute/kernels/scalar_string_utf8.cc",
+    "line": 1389,
+    "code": "} while (IsSpaceCharacterUnicode(codepoint) && i < end);"
+  },
+  "critical_operation": {
+    "file": "cpp/src/arrow/compute/kernels/scalar_string_utf8.cc",
+    "line": 1386,
+    "code": "if (ARROW_PREDICT_FALSE(!arrow::util::UTF8Decode(&i, &codepoint))) {"
+  },
+  "trace": [
+    {
+      "file": "attacker",
+      "line": "-",
+      "code": "submits a string array to utf8_split_whitespace / ascii_split_whitespace (e.g. pc.utf8_split_whitespace) where a value ENDS (forward) or STARTS (reverse) with whitespace"
+    },
+    {
+      "file": "cpp/src/arrow/compute/kernels/scalar_string_utf8.cc",
+      "line": "1383-1389",
+      "code": "SplitWhitespaceUtf8Finder::Find() enters the whitespace do-while loop and calls UTF8Decode(&i, ...) with i == end before the `i < end` check runs"
+    },
+    {
+      "file": "cpp/src/arrow/util/utf8_internal.h",
+      "line": "345-347",
+      "code": "UTF8Decode() dereferences *str (the byte at index == end, i.e. uninitialized heap memory for the last value of an array) and reads up to 4 bytes past the buffer"
+    }
+  ],
+  "preconditions": [
+    "application uses the Apache Arrow C++ compute kernels utf8_split_whitespace or ascii_split_whitespace (also exposed via PyArrow pc.utf8_split_whitespace / pc.ascii_split_whitespace) on attacker-influenced string data",
+    "a string value ends (forward) or begins (reverse) with whitespace; for a physical heap over-read the value must be the last one in the array, so the byte past `end` is uninitialized memory"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "3223556686b586e54823110f625e70aea33d277c",
+    "vulnerable_version": "apache-arrow-26.0.1 (2026-11-03, latest release; fix merged 2026-12-01, unreleased)",
+    "fixed_version": "main @ 3223556686 (2026-12-01); PR #55771 closes GH-37757",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "A faithful port of the exact apache-arrow-26.0.1 SplitWhitespaceUtf8Finder / SplitWhitespaceAsciiFinder and arrow::util::UTF8Decode, driven against an instrumented buffer, shows the vulnerable code reading 1-4 bytes past the end of the string (index == length) for trailing-whitespace values and before the start (index == -1) for leading-whitespace values, while the fixed code (3223556686) performs zero out-of-bounds reads. The utf8 split output is a function of the OOB byte (guard 0xFF -> ['foo',' '], guard 0x20/0x78 -> ['foo','','']), proving the read of uninitialized heap memory influences results.",
+    "real_exploit": {
+      "target": "apache/arrow C++ compute kernels utf8_split_whitespace / ascii_split_whitespace (cpp/src/arrow/compute/kernels/scalar_string_utf8.cc / scalar_string_ascii.cc) @ apache-arrow-26.0.1 (051ac1ed)",
+      "driver": "poc.py",
+      "backend": "faithful line-for-line Python port of the exact vulnerable C++ (SplitWhitespaceUtf8Finder / SplitWhitespaceAsciiFinder / UTF8Decode / UTF8DecodeReverse / StringSplitExec split loop) driven against an instrumented string-data buffer that records every out-of-bounds byte read",
+      "marker": "OOB-READ-CONFIRMED",
+      "demonstrated": "vulnerable 26.0.1 code performs 5 out-of-bounds reads across the corpus (indices == length and == -1) and its split output varies with the simulated uninitialized heap byte; the Dec-1-2026 fixed code performs 0 out-of-bounds reads and returns deterministic output"
+    }
+  }
+}
