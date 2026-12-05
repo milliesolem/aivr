@@ -88,3 +88,7 @@ CVE-2026-132784/build/
 
 # SslGhost (OpenSSL UAF PoC) compiled binary
 SslGhost/exploit
+
+# RocksWrap compiled binaries (rebuilt by run.sh)
+poc_vuln
+poc_fixed

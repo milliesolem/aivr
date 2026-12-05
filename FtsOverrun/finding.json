@@ -1,0 +1,54 @@
+{
+  "id": "FtsOverrun",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "6932c59ee5c280599dfae9e7b431698a7cab9687",
+  "entry_point": {
+    "file": "ext/fts5/fts5_index.c",
+    "line": 3578,
+    "code": "while( i<nChunk && pChunk[i]!=0x01 ){"
+  },
+  "critical_operation": {
+    "file": "ext/fts5/fts5_index.c",
+    "line": 3582,
+    "code": "fts5BufferSafeAppendBlob(pCtx->pBuf, &pChunk[iStart], i-iStart);"
+  },
+  "trace": [
+    {
+      "file": "attacker",
+      "line": "-",
+      "code": "delivers a SQLite database whose FTS5 index carries a corrupt poslist (all-0x80 continuation bytes; the poslist size field claims 4088 bytes across three leaf pages)"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3578-3579",
+      "code": "fts5PoslistFilterCallback() skips varints with fts5IndexSkipVarint(pChunk, i), which advances i up to 9 bytes WITHOUT bounds-checking against nChunk"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3582",
+      "code": "i overshoots nChunk, so fts5BufferSafeAppendBlob() memcpy()s i-iStart bytes from &pChunk[iStart] (out-of-bounds read of the chunk) into pCtx->pBuf (out-of-bounds write past the output buffer) — SQLite's own regression test records 'heap-buffer-overflow WRITE of size 2052 in memcpy'"
+    }
+  ],
+  "preconditions": [
+    "the application opens an attacker-supplied/corrupted SQLite database file and runs a column-filtered FTS5 MATCH query (SELECT ... WHERE t MATCH 'col : term')",
+    "FTS5 is compiled in (SQLITE_ENABLE_FTS5 — default in most distributions and browser/OS SQLite builds)"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:H",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "fce5d43893053024c604670a0d84c45a373bff37",
+    "vulnerable_version": "SQLite 3.54.1 (2026-10-16, latest release) and 3.54.0 — fix merged 2026-12-04, UNRELEASED",
+    "fixed_version": "trunk @ fce5d43893 (2026-12-04); no released version contains the fix",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The REAL SQLite 3.54.1 amalgamation (zig cc -DSQLITE_ENABLE_FTS5), fed SQLite's own corrupt-poslist regression input (fts5corruptC.test case 15.x): the VULNERABLE build corrupts glibc heap metadata and aborts ('double free or corruption (out)', SIGABRT rc=134) when the query runs; the FIXED build (with the upstream if(i>nChunk){FTS5_CORRUPT_IDX;break;} guard) detects the corruption and returns 'fts5: corruption in table t' (SQLITE_CORRUPT) cleanly.",
+    "real_exploit": {
+      "target": "sqlite/sqlite ext/fts5/fts5_index.c fts5PoslistFilterCallback() heap buffer overrun (CWE-787)",
+      "driver": "poc.c",
+      "backend": "real SQLite 3.54.1 amalgamation compiled vuln vs fixed with zig cc; corrupt FTS5 index injected via the exact SQL from SQLite's own fts5corruptC.test (DELETE FROM t_idx/t_data; INSERT t_data(id,block) VALUES(...,0x80-varint garbage))",
+      "marker": "heap corruption from the out-of-bounds write",
+      "demonstrated": "vulnerable build aborts with glibc heap-corruption detection (out-of-bounds WRITE); fixed build detects the corrupt poslist and returns SQLITE_CORRUPT without any corruption"
+    }
+  }
+}

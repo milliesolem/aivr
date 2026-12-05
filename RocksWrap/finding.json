@@ -1,0 +1,54 @@
+{
+  "id": "RocksWrap",
+  "verdict": "confirmed",
+  "repo": "facebook/rocksdb",
+  "commit": "3f56cbf410d680da46af16e6f19ab10da52be2f5",
+  "entry_point": {
+    "file": "db/wide/wide_column_serialization.cc",
+    "line": 485,
+    "code": "if (Status s = DeserializeV2Impl(input, num_columns, columns, column_types);"
+  },
+  "critical_operation": {
+    "file": "db/wide/wide_column_serialization.cc",
+    "line": 410,
+    "code": "const char* s5_next = GetVarint32Ptr(s5, s5_limit, &vs);"
+  },
+  "trace": [
+    {
+      "file": "db/wide/wide_column_serialization.cc",
+      "line": "379-381",
+      "code": "const size_t metadata_size = name_sizes_bytes + value_sizes_bytes + names_bytes;  // 32-bit sum wraps for a corrupt entity"
+    },
+    {
+      "file": "db/wide/wide_column_serialization.cc",
+      "line": "388-389",
+      "code": "const char* s4_limit = s4 + name_sizes_bytes;  const char* s5 = s4_limit;  // s5 points ~4 GiB past the entity"
+    },
+    {
+      "file": "util/coding.h",
+      "line": "107",
+      "code": "uint32_t result = *(lossless_cast<const unsigned char*>(p));  // dereferences s5 -> OOB read -> SIGSEGV"
+    }
+  ],
+  "preconditions": [
+    "attacker supplies a corrupt wide-column V2 entity to any RocksDB reader that decodes V2 entities (SstFileReader on a crafted SST file, a corrupt block whose CRC32 still matches, replication/restore from an untrusted source, or remote-compaction results from an untrusted worker)",
+    "entity is a wide-column entity with blob-backed columns (V2 encoding); attacker-crafted, 11 bytes"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "c81f7fe2b5492565683929257078707227cf3207",
+    "vulnerable_version": "v11.14.0 (2026-11-05) and earlier",
+    "fixed_version": "none released yet (fix on master, committed 2026-11-25)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The verbatim v11.14.0 decoder SIGSEGVs (exit 139) decoding the crafted 11-byte entity '02 01 f0 ff ff ff 0f 11 00 01 01' (name_sizes=0xFFFFFFF0, value_sizes=0x11, names=0; 32-bit sum wraps 2^32+1 -> 1, passing the sections-fit check, then GetVarint32Ptr dereferences s5 = input+0xFFFFFFF0 ~4 GiB past the buffer). The fixed decoder (uint64_t sum) rejects the same entity with 'Error decoding wide column sections' and exits 0.",
+    "real_exploit": {
+      "target": "facebook/rocksdb v11.14.0 — WideColumnSerialization::DeserializeV2Impl() (db/wide/wide_column_serialization.cc)",
+      "driver": "poc.cc",
+      "backend": "faithful verbatim port of the v11.14.0 decoder (DeserializeV2Impl + GetVarint32Ptr/GetVarint32PtrFallback + EncodeVarint32), compiled with zig c++; the vulnerable lines are copied unchanged from tag v11.14.0, and the only compile-time difference between the vuln and fixed variants is the size_t vs uint64_t sum (the exact upstream fix)",
+      "marker": "out-of-bounds read confirmed",
+      "demonstrated": "a crafted 11-byte corrupt V2 wide-column entity makes the vulnerable decoder SIGSEGV (exit 139) reading ~4 GiB past the buffer (OOB read / crash), while the fixed decoder rejects the identical entity with Status::Corruption('Error decoding wide column sections') and exits 0"
+    }
+  }
+}
