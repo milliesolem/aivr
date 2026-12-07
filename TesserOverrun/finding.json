@@ -1,0 +1,59 @@
+{
+  "id": "TesserOverrun",
+  "verdict": "confirmed",
+  "repo": "tesseract-ocr/tesseract",
+  "commit": "4292f6890aa86ef64eba32090358f40f69dd6d28",
+  "entry_point": {
+    "file": "src/textord/oldbasel.cpp",
+    "line": 385,
+    "code": "row->baseline = QSPLINE(xstarts, segments, &xcoords[0], &ycoords[0], pointcount, degree);"
+  },
+  "critical_operation": {
+    "file": "src/ccstruct/quspline.cpp",
+    "line": 106,
+    "code": "if (pointindex > 0 && xpts[pointindex] != xpts[pointindex - 1] &&"
+  },
+  "trace": [
+    {
+      "file": "attacker",
+      "line": "-",
+      "code": "supplies a crafted image; tesseract's legacy-engine layout analysis (Textord::find_textlines) partitions a text line whose two last points sit at x=-22 while segment_spline rounds the mean of negative coordinates up, producing a final segment from x=-21 to x=-21 (i.e. a segment that starts AFTER the last point)"
+    },
+    {
+      "file": "src/textord/oldbasel.cpp",
+      "line": "385",
+      "code": "row->baseline = QSPLINE(xstarts, segments, &xcoords[0], &ycoords[0], pointcount, degree);"
+    },
+    {
+      "file": "src/ccstruct/quspline.cpp",
+      "line": "105",
+      "code": "pointindex = ptcounts[segment];"
+    },
+    {
+      "file": "src/ccstruct/quspline.cpp",
+      "line": "106-110",
+      "code": "if (pointindex > 0 && xpts[pointindex] != xpts[pointindex - 1] && xpts[pointindex] != xstarts[segment]) { qlsq.add(xstarts[segment], ypts[pointindex-1] + (ypts[pointindex]-ypts[pointindex-1]) * (xstarts[segment]-xpts[pointindex-1]) / (xpts[pointindex]-xpts[pointindex-1])); }"
+    }
+  ],
+  "preconditions": [
+    "an application runs tesseract (with the default legacy engine compiled in) on an attacker-supplied image",
+    "the image's layout analysis yields a text line whose last spline segment starts after its last point (negative-x rounding, as in OSS-Fuzz issue 591595917)"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:L",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "de9252bb59a803c7f01d7a4ffa5b99235bfe17dd",
+    "vulnerable_version": "tesseract 5.5.5 (2026-11-26, latest release tag)",
+    "fixed_version": "unreleased — trunk @ de9252bb (2026-12-01); no release contains the fix",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "VULNERABLE (5.5.5): y(-21) depends on the out-of-bounds array slot — canary=+1000 gives -154.0, canary=-1000 gives -155.0 (diff=1.0), because the constructor reads xpts[pointcount]/ypts[pointcount] and folds them into the least-squares fit. FIXED (de9252bb): the `pointindex < pointcount` guard short-circuits, y(-21)=0.0 regardless of canary (diff=0.0).",
+    "real_exploit": {
+      "target": "tesseract-ocr/tesseract 5.5.5 — src/ccstruct/quspline.cpp QSPLINE::QSPLINE() heap out-of-bounds READ (CWE-125)",
+      "driver": "src/poc.cpp",
+      "backend": "the real tesseract 5.5.5 QSPLINE constructor + QLSQ least-squares accumulator, copied verbatim (src/tess.cpp) and compiled with zig c++ in two variants (vulnerable 5.5.5 vs fixed de9252bb), driven with the exact OSS-Fuzz issue 591595917 / upstream unittest/quspline_test.cc inputs",
+      "marker": "OOB-READ-CONFIRMED",
+      "demonstrated": "the vulnerable build's spline value at x=-21 changes when the out-of-bounds element (one past pointcount) is changed, proving the constructor reads heap memory beyond the caller's arrays; the fixed build's value is invariant to that slot"
+    }
+  }
+}

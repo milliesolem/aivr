@@ -92,3 +92,7 @@ SslGhost/exploit
 # RocksWrap compiled binaries (rebuilt by run.sh)
 poc_vuln
 poc_fixed
+
+# 2026-12-07 run binaries
+nebula_metad_auth
+shell_overrun

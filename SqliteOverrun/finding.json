@@ -1,0 +1,60 @@
+{
+  "id": "SqliteOverrun",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "1a9b057bdfe12e00905801c6aa1a464e1e467722",
+  "entry_point": {
+    "file": "src/shell.c.in",
+    "line": 959,
+    "code": "for(i=0, j=p->nInputUsed; i<nOut-1 && zIn[j] && zIn[j]!='\\n'; i++, j++){}"
+  },
+  "critical_operation": {
+    "file": "src/shell.c.in",
+    "line": 960,
+    "code": "if( zIn[j] ){ i++; }"
+  },
+  "trace": [
+    {
+      "file": "src/shell.c.in",
+      "line": "958",
+      "code": "zIn = p->zInput;"
+    },
+    {
+      "file": "src/shell.c.in",
+      "line": "959",
+      "code": "for(i=0, j=p->nInputUsed; i<nOut-1 && zIn[j] && zIn[j]!='\\n'; i++, j++){}"
+    },
+    {
+      "file": "src/shell.c.in",
+      "line": "960",
+      "code": "if( zIn[j] ){ i++; }"
+    },
+    {
+      "file": "src/shell.c.in",
+      "line": "962",
+      "code": "zOut[i] = 0;"
+    }
+  ],
+  "preconditions": [
+    "User runs the sqlite3 CLI on an untrusted script whose `.read`/heredoc block contains a line of >= 99 bytes"
+  ],
+  "severity_claim": "low",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:L",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "258e9f75272f61946eb0d80fcf7d01491b9876d7",
+    "vulnerable_version": "3.54.1 and earlier (latest release; fix unreleased, dated 2026-12-05)",
+    "fixed_version": "not yet released (trunk only)",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "The verbatim vulnerable shell_fgets loop writes 100 bytes into a 100-byte buffer (zOut[100]=0, one byte past the canary) for a 99-byte heredoc line — canary CLOBBERED; the fixed loop writes 99 bytes and the canary stays intact.",
+    "real_exploit": {
+      "target": "sqlite/sqlite @ 1a9b057bdf12 (parent of fix 258e9f7527) — src/shell.c.in shell_fgets heredoc handler (verbatim loop compiled and executed)",
+      "driver": "shell_overrun.c",
+      "backend": "the verbatim shell_fgets loop from shell.c.in (vulnerable and fixed) with a 0xAA canary placed immediately after the output buffer (ASan is unavailable on this host)",
+      "marker": "canary CLOBBERED",
+      "demonstrated": "A heredoc line of >= 99 bytes makes the vulnerable loop write the NUL terminator one byte past the 100-byte output buffer (canary clobbered to 0x00); the fixed loop caps i at nOut-1 and the canary stays intact."
+    }
+  }
+}
