@@ -1,0 +1,51 @@
+{
+  "id": "SqlRabbit",
+  "verdict": "confirmed",
+  "repo": "postgres/postgres",
+  "commit": "91993c160de4c6973f79541db9bfeb441c6eef31",
+  "entry_point": {
+    "file": "src/backend/nodes/nodeFuncs.c",
+    "line": 1395,
+    "code": "exprLocation(const Node *expr)"
+  },
+  "critical_operation": {
+    "file": "src/backend/nodes/nodeFuncs.c",
+    "line": 1462,
+    "code": "exprLocation((Node *) opexpr->args));"
+  },
+  "trace": [
+    {
+      "file": "src/backend/nodes/nodeFuncs.c",
+      "line": "1439-1463",
+      "code": "case T_OpExpr: ... loc = leftmostLoc(opexpr->location, exprLocation((Node *) opexpr->args));  // recurses down the leftmost argument chain with no depth guard"
+    },
+    {
+      "file": "src/backend/utils/misc/stack_depth.c",
+      "line": "1-140",
+      "code": "check_stack_depth() / stack_is_too_deep() measures the frame address against stack_base_ptr and aborts with ERRCODE_STATEMENT_TOO_COMPLEX when max_stack_depth is exceeded."
+    }
+  ],
+  "preconditions": [
+    "authenticated database user (any privilege level)",
+    "submits a deeply nested / very long left-deep expression (e.g. '(SELECT 1 ORDER BY 1) ORDER BY 1+1+...+1' with ~1e6 terms)"
+  ],
+  "severity_claim": "high",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "b4548161b94567d8e57bf0efdb8005623e1639da",
+    "vulnerable_version": "REL_15 through REL_19_0 (latest releases; fix merged 2026-11-26, next minor release Feb 2027)",
+    "fixed_version": "not yet released (trunk + back-patched through REL_15; unreleased)",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "The verbatim vulnerable exprLocation() recurses down a 500k-term left-deep OpExpr chain with no check_stack_depth() and the backend process is killed by SIGSEGV (stack overflow). The fixed transcription calls check_stack_depth() and raises 'stack depth limit exceeded' cleanly, surviving.",
+    "real_exploit": {
+      "target": "postgres/postgres @ 91993c160de4 (parent of fix b4548161) — src/backend/nodes/nodeFuncs.c exprLocation",
+      "driver": "pg_stack_of.c",
+      "backend": "verbatim transcription of exprLocation's OpExpr recursion (vulnerable, no guard) and check_stack_depth()/stack_is_too_deep() from src/backend/utils/misc/stack_depth.c (fixed), compiled with zig cc and run against a 2MB stack cap",
+      "marker": "VULNERABLE: unbounded recursion overflowed the stack",
+      "demonstrated": "The vulnerable recursion overflows the process stack (child killed by SIGSEGV); the fixed version detects the depth against the stack base and aborts cleanly with 'stack depth limit exceeded'."
+    }
+  }
+}

@@ -96,3 +96,6 @@ poc_fixed
 # 2026-12-07 run binaries
 nebula_metad_auth
 shell_overrun
+
+# 2026-12-08 run binaries
+pg_stack_of
