@@ -99,3 +99,20 @@ shell_overrun
 
 # 2026-12-08 run binaries
 pg_stack_of
+
+# GHSA-vwcw-r26r-22cc venvs (prebuilt for offline gate)
+GHSA-vwcw-r26r-22cc/.venv/
+GHSA-vwcw-r26r-22cc/.venv-fixed/
+
+# 2026-12-10 run binaries
+CVE-2026-115872/exploit
+CVE-2026-146838/exploit
+CVE-2026-147502/exploit
+CVE-2026-147502/exploit_fixed
+CVE-2026-146431/poc
+
+# 2026-12-10 run generated artifacts
+CVE-2026-146431/sigs.txt
+CVE-2026-146431/recovered.txt
+CVE-2026-146838/fixed/
+SqlAutoGhost/core.*

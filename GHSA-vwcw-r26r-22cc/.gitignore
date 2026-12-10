@@ -1,0 +1,6 @@
+# Prebuilt venvs are local-only; run.sh / setup_fixed.sh recreate them.
+.venv/
+.venv-fixed/
+__pycache__/
+*.pyc
+*.sqlite3

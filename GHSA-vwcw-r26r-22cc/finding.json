@@ -1,0 +1,61 @@
+{
+  "id": "GHSA-vwcw-r26r-22cc",
+  "verdict": "confirmed",
+  "entry_point": {
+    "file": "cms/admin/useradmin.py",
+    "line": 51,
+    "code": "def get_queryset(self, request):\n    queryset = super().get_queryset(request)\n    user_ids = self.get_subordinates(request.user, site).values_list('pk', flat=True)"
+  },
+  "critical_operation": {
+    "file": "cms/utils/permissions.py",
+    "line": 306,
+    "code": "if user_level == ROOT_USER_LEVEL:\n    return get_user_model().objects.all()"
+  },
+  "trace": [
+    {
+      "file": "cms/utils/permissions.py",
+      "line": "300-312",
+      "code": "get_subordinate_users() returns every user (including is_superuser=True) when the requesting staff user is at ROOT_USER_LEVEL, reached via GlobalPagePermission(can_change_permissions=True)."
+    },
+    {
+      "file": "cms/admin/useradmin.py",
+      "line": "51-55",
+      "code": "PageUserAdmin.get_queryset() (class defined at line 85, get_subordinates at 89-90) restricts the PageUser changelist to get_subordinate_users(), so the superuser PageUser row is listed and get_object() resolves it."
+    },
+    {
+      "file": "cms/admin/useradmin.py",
+      "line": "85-99",
+      "code": "PageUserAdmin (line 85) makes is_superuser read-only for non-superusers (92-99) but inherits Django's UserAdmin.user_change_password() (django/contrib/auth/admin.py) at <id>/password/, whose only check is has_change_permission(request, user) -- true for the 'subordinate' superuser."
+    },
+    {
+      "file": "exploit.py",
+      "line": "200-330",
+      "code": "Drives the real admin HTTP views: logs in as the delegate, GETs the changelist, POSTs /admin/cms/pageuser/1/password/ with a new password, then authenticates as the superuser."
+    }
+  ],
+  "preconditions": [
+    "CMS_PERMISSION = True",
+    "Attacker is an authenticated staff user with cms.change_pageuser and GlobalPagePermission(can_change_permissions=True)",
+    "A superuser exists as a PageUser row (registered through /admin/cms/pageuser/, not plain createsuperuser)",
+    "django-cms 3.0 through 5.0.9 or 5.1.0; fixed in 5.0.10 / 5.1.1"
+  ],
+  "severity_claim": "high",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "be0baa565572d82ca1290b22bb3ad5eb8129a347",
+    "vulnerable_version": "django-cms 3.0 - 5.0.9 and 5.1.0 (tested 5.0.9)",
+    "fixed_version": "5.0.10 / 5.1.1 (tested 5.0.10)",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "Against real django-cms 5.0.9 through the real Django admin HTTP views, the delegated staff user sees superuser 'root' in the PageUser changelist, POSTs /admin/cms/pageuser/1/password/ successfully, overwrites the superuser password hash and logs in as the superuser (HTTP 200 on /admin/). Against 5.0.10 the superuser is absent from the changelist, the password endpoint returns 404, the old password stays valid and the attacker password is rejected.",
+    "real_exploit": {
+      "target": "django-cms 5.0.9 installed from PyPI, running a real Django 5.2 admin site with CMS_PERMISSION=True",
+      "driver": "exploit.py",
+      "backend": "real Django admin HTTP views (django.test.Client) for PageUserAdmin, including CSRF-protected login and the <id>/password/ form; fixed run uses django-cms 5.0.10",
+      "marker": "TAKEOVER-CONFIRMED",
+      "demonstrated": "delegated staff user changes the superuser's password via /admin/cms/pageuser/1/password/ and authenticates as that superuser; the 5.0.10 fix blocks the changelist entry and returns 404"
+    }
+  }
+}

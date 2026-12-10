@@ -1,0 +1,69 @@
+{
+  "id": "SingWormhole",
+  "repo": "SagerNet/sing-box",
+  "commit": "b5576563db0e9cd475f2140d40c269e99dab0085",
+  "verdict": "confirmed",
+  "severity_claim": "high",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+  "entry_point": {
+    "file": "experimental/clashapi/server_resources.go",
+    "line": 113,
+    "code": "saveDirectory = filepath.Join(saveDirectory, filepath.Join(pathElements[:len(pathElements)-1]...))"
+  },
+  "critical_operation": {
+    "file": "experimental/clashapi/server_resources.go",
+    "line": 119,
+    "code": "savePath := filepath.Join(saveDirectory, pathElements[len(pathElements)-1])"
+  },
+  "trace": [
+    {
+      "file": "experimental/clashapi/server_resources.go",
+      "line": "102",
+      "code": "trimDir := zipIsInSingleDirectory(reader.File)  // false when entries have different top-level components"
+    },
+    {
+      "file": "experimental/clashapi/server_resources.go",
+      "line": "107",
+      "code": "pathElements := strings.Split(file.Name, \"/\")  // attacker-controlled ZIP entry name, e.g. [\"..\",\"..\",\".ssh\",\"authorized_keys\"]"
+    },
+    {
+      "file": "experimental/clashapi/server_resources.go",
+      "line": "113",
+      "code": "saveDirectory = filepath.Join(saveDirectory, filepath.Join(pathElements[:len(pathElements)-1]...))  // filepath.Join cleans but does not confine: escapes output via ../../"
+    },
+    {
+      "file": "experimental/clashapi/server_resources.go",
+      "line": "115",
+      "code": "err = filemanager.MkdirAll(s.ctx, saveDirectory, 0o755)  // creates the escaped directory outside external_ui"
+    },
+    {
+      "file": "experimental/clashapi/server_resources.go",
+      "line": "119-129",
+      "code": "savePath := filepath.Join(saveDirectory, pathElements[len(pathElements)-1]); downloadZIPEntry(...) -> filemanager.Create(ctx, savePath)  // writes the file outside the UI root"
+    }
+  ],
+  "preconditions": [
+    "external_ui is configured (Clash API dashboard) and its directory is empty at startup, or the attacker can invoke the authenticated Clash API POST /ui (which calls downloadExternalUI unconditionally)",
+    "The external-UI ZIP is fetched from a source the attacker controls or can tamper with: a compromised upstream UI repository, a mirror, or an operator-configured plaintext-HTTP external_ui_download_url on a hostile/MITM network",
+    "The archive contains a traversal entry such as ../../.ssh/authorized_keys plus at least one benign entry with a different top-level directory (so zipIsInSingleDirectory returns false); a real UI archive already has many files",
+    "The sing-box process can write to the target path; TUN / transparent-proxy deployments commonly run sing-box as root, making ~root/.ssh or /etc writable"
+  ],
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "e001d60a5b8aa71f5ea55d258a26c79ba29cf4fa",
+    "vulnerable_version": "sing-box v1.14.8 (latest stable, 2026-12-06, commit b5576563) and all earlier releases; master before e001d60",
+    "fixed_version": "unreleased — fix e001d60a is only on master (2026-12-07); no published tag contains it (v1.14.8 stable and v1.15.0-alpha.17 both predate it)",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "Differential against the REAL sing-box v1.14.8 experimental/clashapi/server_resources.go downloadZIP() (vendored verbatim, import paths only rewired to local shims). VULNERABLE build: a hostile ZIP entry '../../.ssh/authorized_keys' is written OUTSIDE the external_ui directory (external_ui=$WORK/vulnroot/box/ui -> file created at $WORK/vulnroot/.ssh/authorized_keys) containing the marker SINGWORMHOLE-PWNED; process exits 0. FIXED build (upstream e001d60): downloadZIP returns 'invalid external UI archive entry: ../../.ssh/authorized_keys' (filepath.IsLocal false) and no file is created outside the root. Marker printed: SINGWORMHOLE-PWNED.",
+    "real_exploit": {
+      "target": "SagerNet/sing-box v1.14.8 experimental/clashapi/server_resources.go downloadZIP() / downloadZIPEntry() / zipIsInSingleDirectory() — the actual external-UI extraction code, vendored verbatim (only the import block points at minimal local shims)",
+      "driver": "cmd/main.go",
+      "backend": "real sing-box v1.14.8 downloadZIP compiled with the local Go toolchain; the attacker-controlled ZIP is delivered through the actual downloadZIP() extraction path, and filemanager.Create() really writes the extracted entry to disk",
+      "marker": "SINGWORMHOLE-PWNED",
+      "demonstrated": "A hostile ZIP entry '../../.ssh/authorized_keys' escapes the external_ui output directory and is written to the parent tree (simulating ~/.ssh/authorized_keys next to the UI dir), yielding an arbitrary-file-write / SSH-key-injection primitive that becomes RCE when sing-box runs as root. The fixed e001d60 build rejects the same entry with filepath.IsLocal and writes nothing outside the root."
+    },
+    "notes": "No CVE/GHSA assigned. Fix e001d60a (SagerNet/sing-box, 2026-12-07) is public on master but absent from every published tag: v1.14.8 (commit b5576563) still contains the vulnerable saveDirectory/savePath joins, and the newest pre-release v1.15.0-alpha.17 (2026-12-06) also lacks filepath.IsLocal. The same commit additionally fixes a root-file panic in zipIsInSingleDirectory (len(pathElements) < 2). The trigger is the external-UI downloader (Server.Start / checkAndDownloadExternalUI when external_ui is empty, and POST /ui); the trust boundary is the remote ZIP, hence AC:H (source compromise or MITM/plaintext URL required)."
+  }
+}
