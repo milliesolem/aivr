@@ -54,12 +54,18 @@ under `output`.
 ## Trigger path
 
 1. `option.ExperimentalOptions.ExternalUI` is set (the Clash-API dashboard
-   directory — common). At startup `Server.Start` calls
-   `checkAndDownloadExternalUI()`; if the directory is empty it downloads the ZIP
-   from `external_ui_download_url` (default:
+   directory — common) and `external_controller` is configured. At startup
+   `Server.Start` calls `checkAndDownloadExternalUI()` (`server.go:155`); if the
+   directory exists and is empty (`server_resources.go:30-43`) it downloads the
+   ZIP from `external_ui_download_url` (default:
    `https://github.com/MetaCubeX/Yacd-meta/archive/gh-pages.zip`) and runs
    `downloadZIP`.
-2. `POST /ui` on the Clash API calls `downloadExternalUI()` again on demand.
+2. The authenticated `POST /upgrade/ui` route (`api_meta_upgrade.go:14`, mounted
+   at `api_meta.go:33`) re-downloads the configured `external_ui_download_url`.
+   It is behind `authentication(options.Secret)`, returns 404 when `externalUI`
+   is empty, and does **not** accept an attacker-supplied ZIP body — so it does
+   not widen the trust boundary; the startup auto-download is the sufficient
+   trigger.
 3. The fetched archive is fed directly to `downloadZIP(body, s.externalUI)`.
 
 An attacker who controls the UI archive source — a compromised upstream UI repo, a
@@ -88,7 +94,9 @@ attacker-controlled ZIP ──► downloadExternalUI() ──► downloadZIP()
 `experimental/clashapi/server_resources.go` — the only textual change is the
 import block, which points at tiny local shims (`filemanager`, `common`,
 `exceptions`, `adapter`, `constant`, `metadata`, `ntp`) so the package compiles
-without sing-box's full dependency tree. `clashapi/server_resources_fixed.go` is
+without sing-box's full dependency tree. The `filemanager` shim omits
+`BasePath`/ownership handling; because the harness passes an absolute `output`,
+the real `BasePath` is a no-op and `os.Create` behaves identically. `clashapi/server_resources_fixed.go` is
 the same file with upstream `e001d60` applied. `clashapi/harness.go` supplies a
 minimal `Server` carrying only the fields the file references and exposes
 `RunExploit(reader, output)`, which calls the real `downloadZIP`.
@@ -125,7 +133,7 @@ SINGWORMHOLE-PWNED: vulnerable sing-box v1.14.8 downloadZIP wrote a hostile …
 ## Exploitability assessment / honest threat model
 
 **Preconditions.** (a) `external_ui` is configured and the directory is empty on
-first start (auto-download) **or** the attacker can trigger `POST /ui`; (b) the
+first start (auto-download, `external_controller` set) **or** an authenticated caller can trigger `POST /upgrade/ui`; (b) the
 external-UI ZIP is fetched from a source the attacker controls or can tamper with;
 (c) the process can write to the chosen target path (sing-box frequently runs as
 root for TUN/transparent proxy, so `~root/.ssh` and `/etc` are in reach).
@@ -139,9 +147,9 @@ RCE chain, not an unauthenticated drive-by.
 **Three ways this might NOT work (and how each was checked):**
 
 1. *`external_ui` directory is non-empty → download skipped.* `checkAndDownloadExternalUI`
-   only downloads when `len(entries) == 0`, but the Clash API `POST /ui` handler
-   calls `downloadExternalUI()` unconditionally, and a fresh install's UI dir is
-   empty, so the path is reachable.
+   only downloads when `len(entries) == 0`, but a fresh install's UI dir is empty
+   and the authenticated `POST /upgrade/ui` route can re-trigger the download
+   (`external_ui_download_url` only), so the path is reachable.
 2. *`trimDir` strips our leading `..`.* `zipIsInSingleDirectory` returns true only
    when every entry shares one top-level component. Our archive includes
    `web/index.html`, so the malicious `..` top component differs and `trimDir` is

@@ -43,7 +43,7 @@
     }
   ],
   "preconditions": [
-    "external_ui is configured (Clash API dashboard) and its directory is empty at startup, or the attacker can invoke the authenticated Clash API POST /ui (which calls downloadExternalUI unconditionally)",
+    "external_ui is configured (Clash API dashboard) with external_controller set and its directory empty at startup (server.go:155; server_resources.go:30-43); the authenticated POST /upgrade/ui route (api_meta_upgrade.go:14, mounted at api_meta.go:33) re-downloads the configured external_ui_download_url but does not accept an attacker-supplied ZIP body",
     "The external-UI ZIP is fetched from a source the attacker controls or can tamper with: a compromised upstream UI repository, a mirror, or an operator-configured plaintext-HTTP external_ui_download_url on a hostile/MITM network",
     "The archive contains a traversal entry such as ../../.ssh/authorized_keys plus at least one benign entry with a different top-level directory (so zipIsInSingleDirectory returns false); a real UI archive already has many files",
     "The sing-box process can write to the target path; TUN / transparent-proxy deployments commonly run sing-box as root, making ~root/.ssh or /etc writable"
@@ -64,6 +64,6 @@
       "marker": "SINGWORMHOLE-PWNED",
       "demonstrated": "A hostile ZIP entry '../../.ssh/authorized_keys' escapes the external_ui output directory and is written to the parent tree (simulating ~/.ssh/authorized_keys next to the UI dir), yielding an arbitrary-file-write / SSH-key-injection primitive that becomes RCE when sing-box runs as root. The fixed e001d60 build rejects the same entry with filepath.IsLocal and writes nothing outside the root."
     },
-    "notes": "No CVE/GHSA assigned. Fix e001d60a (SagerNet/sing-box, 2026-12-07) is public on master but absent from every published tag: v1.14.8 (commit b5576563) still contains the vulnerable saveDirectory/savePath joins, and the newest pre-release v1.15.0-alpha.17 (2026-12-06) also lacks filepath.IsLocal. The same commit additionally fixes a root-file panic in zipIsInSingleDirectory (len(pathElements) < 2). The trigger is the external-UI downloader (Server.Start / checkAndDownloadExternalUI when external_ui is empty, and POST /ui); the trust boundary is the remote ZIP, hence AC:H (source compromise or MITM/plaintext URL required)."
+    "notes": "No CVE/GHSA assigned. Fix e001d60a (SagerNet/sing-box, 2026-12-07) is public on master but absent from every published tag: v1.14.8 (commit b5576563) still contains the vulnerable saveDirectory/savePath joins, and the newest pre-release v1.15.0-alpha.17 (2026-12-06) also lacks filepath.IsLocal. The same commit additionally fixes a root-file panic in zipIsInSingleDirectory (len(pathElements) < 2). The trigger is the external-UI downloader (Server.Start / checkAndDownloadExternalUI when external_ui is empty, and the authenticated POST /upgrade/ui re-download route); the trust boundary is the remote ZIP, hence AC:H (source compromise or MITM/plaintext URL required)."
   }
 }
