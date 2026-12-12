@@ -1,0 +1,68 @@
+{
+  "id": "ApacheGhost",
+  "repo": "apache/httpd",
+  "commit": "b08afae60949d4e55eeee6bb390d0e24b84d695b",
+  "verdict": "confirmed",
+  "entry_point": {
+    "file": "modules/session/mod_session.c",
+    "line": 147,
+    "code": "if (zz && zz->expiry && zz->expiry < now) {"
+  },
+  "critical_operation": {
+    "file": "modules/session/mod_session.c",
+    "line": 151,
+    "code": "zz->pool = r->pool;"
+  },
+  "trace": [
+    {
+      "file": "modules/session/mod_session_cookie.c",
+      "line": "161-168",
+      "code": "zz = apr_pcalloc(m->pool, sizeof(session_rec)); zz->pool = m->pool; ... apr_table_setn(m->notes, note, (char *)zz);"
+    },
+    {
+      "file": "modules/session/mod_session.c",
+      "line": "104-125",
+      "code": "ap_session_load(): ap_run_session_load(r, &zz) returns the session cached in the MAIN request notes"
+    },
+    {
+      "file": "modules/session/mod_session.c",
+      "line": "147-153",
+      "code": "expired session: memset(zz, 0, ...); zz->pool = r->pool; zz->entries = apr_table_make(r->pool, 10);  // r is the SUBREQUEST"
+    },
+    {
+      "file": "modules/session/mod_session.c",
+      "line": "104-125",
+      "code": "subrequest finishes; its pool is destroyed, freeing zz->entries, while zz itself stays in the main request's notes"
+    },
+    {
+      "file": "modules/session/mod_session.c",
+      "line": "132-153",
+      "code": "next entry subrequest: ap_run_session_load returns the same zz from the notes, ap_run_session_decode()/the expiry check walk the freed zz->entries -> use-after-free"
+    }
+  ],
+  "preconditions": [
+    "Apache httpd built from a trunk/2.5.x snapshot between r1874673 and b08afae6 (the in-place session clear). The 2.4.71 and earlier release branches reset zz to NULL and are NOT affected; 2.4.72 already ships the 175b2a4 fix.",
+    "mod_session enabled for a file extension that mod_autoindex fetches via one subrequest per directory entry, e.g. <Files \"*.txt\"> Session On / SessionCookieName session path=/ inside an Options +Indexes directory.",
+    "The client presents an expired or undecodable session cookie (`session=key1=foo&expiry=1` here), so the first subrequest takes the session_clear path.",
+    "The directory has at least two entries so a second subrequest reuses the cached session after the first subrequest pool was destroyed."
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "175b2a453757bcbd0ef0b064bf4c7f6813bf128f",
+    "vulnerable_version": "apache/httpd trunk (2.5.x-dev) snapshots from r1874673 through b08afae6 (2026-12-09), where an expired/undecodable session is cleared in place into the current request's pool. The in-place clear was never in a 2.4.x release: 2.4.71 and earlier use `zz = NULL`, and 2.4.72 was cut with the 175b2a4 fix.",
+    "fixed_version": "175b2a4 (main, 2026-12-10); the 2.4.72 release tarball also contains the fix",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "run.sh compiles the VERBATIM upstream mod_session.c from b08afae6 (vulnerable) and 175b2a4 (fixed) plus the stock 2.4.71 mod_autoindex.c, and runs both against a real single-process httpd 2.4.71 worker. Positive: GET /listing/ with `Cookie: session=key1=foo&expiry=1` over 20 *.txt entries -> autoindex issues one subrequest per entry; the first subrequest clears the expired session into the subrequest pool, that pool is destroyed, and the next entry subrequest walks the freed apr_table_t -> worker killed by SIGSEGV (rc=-11). Three controls pass with HTTP 200 and a live worker: (A) vulnerable module + non-expired cookie (no clear), (B) vulnerable module + expired cookie + only 1 entry (no second subrequest), (C) fixed module + expired cookie + 20 entries. This matches upstream regression test test_006_expired_session_subreq.py added with the fix.",
+    "real_exploit": {
+      "target": "apache/httpd modules/session/mod_session.c (trunk b08afae6, fix 175b2a4) \u2014 expired/undecodable session cleared into the current subrequest's pool",
+      "driver": "driver.py",
+      "backend": "real Apache httpd 2.4.x worker (single-process -X for deterministic crash capture) with stock mod_autoindex subrequests; two VERBATIM upstream mod_session builds (vulnerable b08afae6 and fixed 175b2a4) are compiled from source and loaded",
+      "marker": "SESSION-UAF-CRASH",
+      "demonstrated": "The vulnerable build dies with signal 11 while serving the first autoindex listing of 20 *.txt entries carrying an expired session cookie; a non-expired cookie and a one-entry listing do not crash, and the fixed build serves the same listing with HTTP 200. The crash is the second entry subrequest dereferencing the apr_table_t that the first subrequest's pool already destroyed."
+    }
+  }
+}
