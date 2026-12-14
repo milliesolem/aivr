@@ -116,3 +116,8 @@ CVE-2026-146431/sigs.txt
 CVE-2026-146431/recovered.txt
 CVE-2026-146838/fixed/
 SqlAutoGhost/core.*
+
+# 2026-12-13 run binaries (rebuilt by run.sh)
+CVE-2026-130877/eso-authref-poc
+CVE-2026-151036/ffmpeg-wave-vuln
+CVE-2026-151036/ffmpeg-wave-fixed
