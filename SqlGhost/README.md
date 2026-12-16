@@ -40,7 +40,7 @@ and the next `xColumn()` dereferences the freed `ZipfileEntry`:
 
 ```c
 pCDS = &pCsr->pCurrent->cds;                            /* line 1124 */
-case 0: sqlite3_result_text(ctx, pCDS->zFile, -1, ...); /* line 1129: dangling zFile */
+case 0: sqlite3_result_text(ctx, pCDS->zFile, -1, ...); /* line 1127: dangling zFile */
 ```
 
 The upstream regression test (`test/zipfile.test` 29.1–29.3) reproduces the same state with

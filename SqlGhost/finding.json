@@ -31,7 +31,7 @@
     },
     {
       "file": "ext/misc/zipfile.c",
-      "line": "1124-1129",
+      "line": "1124-1127",
       "code": "pCDS = &pCsr->pCurrent->cds; case 0: sqlite3_result_text(ctx, pCDS->zFile, -1, SQLITE_TRANSIENT);"
     }
   ],

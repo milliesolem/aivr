@@ -131,3 +131,7 @@ CVE-2026-151185/vendor/vim-vuln
 CVE-2026-151185/vendor/vim-fixed
 CVE-2026-151185/vendor/pwsh.tar.gz
 CVE-2026-151185/vendor/pwsh/
+
+# 2026-12-16 run: Netty jars unpacked from vendored tarballs; mcp venvs rebuilt by run.sh
+CVE-2026-147407/lib/
+CVE-2026-152979/.venvs/
