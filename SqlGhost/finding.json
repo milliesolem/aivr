@@ -1,0 +1,59 @@
+{
+  "id": "SqlGhost",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "3c3247da8d134e14fb760583cfba217b0e183e46",
+  "entry_point": {
+    "file": "ext/misc/zipfile.c",
+    "line": 1831,
+    "code": "if( pCsr->pCurrent && (pCsr->pCurrent==pOld || pCsr->pCurrent==pOld2) ){"
+  },
+  "critical_operation": {
+    "file": "ext/misc/zipfile.c",
+    "line": 1832,
+    "code": "pCsr->pCurrent = pCsr->pCurrent->pNext;"
+  },
+  "trace": [
+    {
+      "file": "ext/misc/zipfile.c",
+      "line": "1772-1805",
+      "code": "pOld2 = p; /* existing duplicate entry found for SQLITE_REPLACE */ ... zipfileAddEntry(pTab, pOld, pNew);"
+    },
+    {
+      "file": "ext/misc/zipfile.c",
+      "line": "1831-1835",
+      "code": "if( pCsr->pCurrent && (pCsr->pCurrent==pOld || pCsr->pCurrent==pOld2) ){ pCsr->pCurrent = pCsr->pCurrent->pNext; pCsr->bNoop = 1; }"
+    },
+    {
+      "file": "ext/misc/zipfile.c",
+      "line": "1837-1838",
+      "code": "zipfileRemoveEntryFromList(pTab, pOld); zipfileRemoveEntryFromList(pTab, pOld2); /* pCurrent still points at freed pOld2 */"
+    },
+    {
+      "file": "ext/misc/zipfile.c",
+      "line": "1124-1129",
+      "code": "pCDS = &pCsr->pCurrent->cds; case 0: sqlite3_result_text(ctx, pCDS->zFile, -1, SQLITE_TRANSIENT);"
+    }
+  ],
+  "preconditions": [
+    "the ext/misc/zipfile.c virtual-table module is loaded into the SQLite connection",
+    "SQL executes an UPDATE OR REPLACE that renames an entry onto the name of an adjacent duplicate while an outer SELECT cursor is positioned on the renamed entry (reachable with eval(), a trigger, or an application function that runs a nested statement on the same connection)"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:L",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "0efadf7bafc7f485ac97e7768e26116d0ac8b72d",
+    "vulnerable_version": "SQLite 3.54.0 and trunk through 3c3247da8d134e14fb760583cfba217b0e183e46 (pre-0efadf7)",
+    "fixed_version": "0efadf7bafc7f485ac97e7768e26116d0ac8b72d; released in SQLite 3.55.0 (2026-12-07)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "Real SQLite 3.55.0 core + pre-fix ext/misc/zipfile.c: row 1 of the SELECT evaluates eval('UPDATE OR REPLACE ...'), which frees pOld and the adjacent duplicate pOld2 while the outer cursor is parked on pOld; the cursor is left on freed pOld2. Reclaiming the freed 105-byte ZipfileEntry allocation (96..112 size class) with 0xff makes the next xColumn() strlen() cds.zFile=0xffffffffffffffff and SIGSEGV (10/10 runs). The fixed extension takes the same SQL to SQLITE_DONE with no fault.",
+    "real_exploit": {
+      "target": "SQLite ext/misc/zipfile.c virtual table (pre-fix commit 3c3247d) running on the real SQLite 3.55.0 amalgamation core",
+      "driver": "driver.c",
+      "backend": "real SQLite library + real zipfile virtual table (in-process sqlite3_step over the actual ext/misc/zipfile.c)",
+      "marker": "SQLGHOST_MARKER: use-after-free",
+      "demonstrated": "the outer SELECT cursor is left pointing at the freed adjacent ZipfileEntry; after heap reclaim of that allocation, the next xColumn() dereferences the poisoned cds.zFile and faults (SIGSEGV), while the post-fix zipfile.c reaches SQLITE_DONE."
+    }
+  }
+}

@@ -121,3 +121,13 @@ SqlAutoGhost/core.*
 CVE-2026-130877/eso-authref-poc
 CVE-2026-151036/ffmpeg-wave-vuln
 CVE-2026-151036/ffmpeg-wave-fixed
+
+# 2026-12-15 run: large vendor artifacts stored gzipped; pwsh fetched on demand
+CVE-2026-151084/vendor/et-13.66/
+CVE-2026-151084/vendor/et-13.68/
+CVE-2026-151153/vendor/magick-vuln
+CVE-2026-151153/vendor/magick-fixed
+CVE-2026-151185/vendor/vim-vuln
+CVE-2026-151185/vendor/vim-fixed
+CVE-2026-151185/vendor/pwsh.tar.gz
+CVE-2026-151185/vendor/pwsh/
