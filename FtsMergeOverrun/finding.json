@@ -1,0 +1,60 @@
+{
+  "id": "FtsMergeOverrun",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "65ceee7c97b1ec3db2c2e76a78f3c254abc1d473",
+  "entry_point": {
+    "file": "ext/fts5/fts5_buffer.c",
+    "line": 192,
+    "code": "if( iVal<2 ){"
+  },
+  "critical_operation": {
+    "file": "ext/fts5/fts5_index.c",
+    "line": 6564,
+    "code": "fts5BufferSafeAppendBlob(&out, tmp.p, tmp.n);"
+  },
+  "trace": [
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "2299-2303",
+      "code": "sqlite3Fts5HashScanNext(p->pHash); sqlite3Fts5HashScanEntry(p->pHash, &zTerm, &nTerm, &pList, &nList); /* p->bDelete not cleared after scan finalizes posting */"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "2376-2380",
+      "code": "sqlite3Fts5HashScanNext(p->pHash); sqlite3Fts5HashScanEntry(...); /* second stale-bDelete site */"
+    },
+    {
+      "file": "ext/fts5/fts5_buffer.c",
+      "line": "186-195",
+      "code": "fts5FastGetVarint32(a, i, iVal); if( iVal<2 ){ *piOff = -1; return 1; } /* missing i>n check: column marker at end of poslist makes decoder consume the next entry's varints as an extra position */"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "6548-6564",
+      "code": "fts5BufferSafeAppendVarint(&out, (tmp.n+nTail) * 2); fts5BufferSafeAppendBlob(&out, tmp.p, tmp.n); /* out sized for at most (nBuf+1)*10 extra bytes, but per-row corrupt decode grows cumulatively -> heap buffer overflow */"
+    }
+  ],
+  "preconditions": [
+    "SQLite built with SQLITE_ENABLE_FTS5 (default in most distributions)",
+    "a connection executes attacker-influenced SQL that can create/use FTS5 tables (or opens a crafted database containing FTS5 poslists ending in a bare column marker)",
+    "a prefix MATCH query (e.g. SELECT count(*) FROM ft('a*')) runs against the affected table"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "2e21a28e8d6f579abceae3e995797a866e83356e",
+    "vulnerable_version": "SQLite 3.55.0 (2026-12-07, latest release tag version-3.55.0 = 65ceee7c97b1ec3db2c2e76a78f3c254abc1d473); source grep confirms missing i>n guard and missing p->bDelete=0",
+    "fixed_version": "trunk @ 2e21a28e8d6f579abceae3e995797a866e83356e (2026-12-16); UNRELEASED (not in any release; newest tag 3.55.0 lacks the fix)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The REAL SQLite 3.55.0 amalgamation compiled by zig cc (-DSQLITE_ENABLE_FTS5) executes SQLite's own fts5secure.test test 12 through the C API (poc.c): the vulnerable build aborts during SELECT count(*) FROM ft('a*') with glibc heap corruption 'free(): corrupted unsorted chunks' (SIGABRT, rc=134); the fixed build (3.55.0 + the three hunks of upstream commit 2e21a28e8d) returns RESULT_COUNT=219 cleanly (rc=0).",
+    "real_exploit": {
+      "target": "sqlite/sqlite 3.55.0 ext/fts5 (fts5MergePrefixLists + sqlite3Fts5PoslistNext64) heap buffer overflow (CWE-787)",
+      "driver": "poc.c",
+      "backend": "real SQLite 3.55.0 amalgamation (official sqlite.org sqlite-amalgamation-3550000.zip) compiled vuln vs fixed with zig cc; in-process sqlite3_exec/prepare/step over the actual FTS5 engine",
+      "marker": "FTSMERGE_OVERRUN_MARKER",
+      "demonstrated": "vulnerable release aborts with glibc heap-metadata corruption (free(): corrupted unsorted chunks, rc=134) during the prefix MATCH merge; the upstream-fixed build completes the same query with count=219 and exits 0"
+    }
+  }
+}
