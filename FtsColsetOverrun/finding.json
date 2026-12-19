@@ -1,0 +1,65 @@
+{
+  "id": "FtsColsetOverrun",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "a15b130777d681d6c5c4667282cc16cc1190ae36",
+  "entry_point": {
+    "file": "ext/fts5/fts5_index.c",
+    "line": 3773,
+    "code": "static void fts5IndexExtractColset("
+  },
+  "critical_operation": {
+    "file": "ext/fts5/fts5_index.c",
+    "line": 3814,
+    "code": "fts5BufferSafeAppendBlob(&pIter->poslist, aCopy, p-aCopy);"
+  },
+  "trace": [
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3788-3793",
+      "code": "if( pColset->nCol>1 ){ int nByte = nPos + FTS5_DATA_ZERO_PADDING; if( sqlite3Fts5BufferSize(pRc, &pIter->poslist, nByte) ) return; /* capacity becomes 128 for nPos=120 */ }"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3803-3815",
+      "code": "while( p<pEnd && *p!=0x01 ) ... /* stops at the final 0x01 column marker at poslist index 119 */ if( pColset->aiCol[i]==iCurrent ){ ... fts5BufferSafeAppendBlob(&pIter->poslist, aCopy, p-aCopy); }"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3820-3826",
+      "code": "aCopy = p++; iCurrent = *p++; if( iCurrent & 0x80 ){ p--; p += fts5GetVarint32(p, iCurrent); } /* no p<=pEnd check: a 9-byte varint at pEnd advances p to pEnd+9 */"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3814",
+      "code": "fts5BufferSafeAppendBlob(&pIter->poslist, aCopy, p-aCopy); /* writes 119 + 10 = 129 bytes into the 128-byte output buffer */"
+    },
+    {
+      "file": "ext/fts5/fts5_index.c",
+      "line": "3827-3831",
+      "code": "if( p>pEnd ){ FTS5_CORRUPT_IDX(pIter->pIndex); return; } /* added by fix commit a15b130777 */"
+    }
+  ],
+  "preconditions": [
+    "SQLite built with SQLITE_ENABLE_FTS5 (default in most distributions)",
+    "the application opens and queries an attacker-supplied (or otherwise corrupt) SQLite database containing a crafted FTS5 detail=full segment leaf",
+    "a query uses a multi-column filter over that table (e.g. MATCH '{c0 c1}: ^a') so fts5IndexExtractColset() takes the nCol>1 output-buffer path"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "a15b130777d681d6c5c4667282cc16cc1190ae36",
+    "vulnerable_version": "SQLite 3.55.0 (2026-12-07, latest release tag version-3.55.0 = 65ceee7c97b1ec3db2c2e76a78f3c254abc1d473); the official 3.55.0 amalgamation lacks the p>pEnd check in fts5IndexExtractColset()",
+    "fixed_version": "trunk @ a15b130777d681d6c5c4667282cc16cc1190ae36 (2026-12-18, Bug 34 of anthropic-20261216); UNRELEASED (newest release 3.55.0 lacks the fix)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The REAL SQLite 3.55.0 amalgamation compiled by zig cc executes the crafted FTS5 leaf through the C API with a guard-page SQLite memory allocator: the vulnerable build writes one byte past its 128-byte poslist allocation (119-byte prefix + 10-byte copy = 129) and dies with SIGSEGV at the PROT_NONE guard page (rc=139). The fixed build (3.55.0 + the exact hunk of upstream commit a15b130777) returns SQLITE_CORRUPT ('fts5: corruption in table \"ft\"') cleanly with rc=0.",
+    "real_exploit": {
+      "target": "sqlite/sqlite 3.55.0 ext/fts5/fts5_index.c fts5IndexExtractColset() heap-buffer-overflow write (CWE-787)",
+      "driver": "poc.c",
+      "backend": "real SQLite 3.55.0 amalgamation (official sqlite.org sqlite-amalgamation-3550000.tar.xz) compiled vuln vs fixed with zig cc; in-process sqlite3_exec/prepare/step over the real FTS5 engine, with a guard-page allocator installed via sqlite3_config(SQLITE_CONFIG_MALLOC)",
+      "marker": "FTSCOLSET-OVERRUN-CONFIRMED",
+      "demonstrated": "vulnerable 3.55.0 dies with SIGSEGV (rc=139) when fts5IndexExtractColset() copies 10 bytes after the 0x01 column marker into the 128-byte poslist buffer; the upstream-fixed build detects p>pEnd and returns a clean fts5 corruption error"
+    }
+  }
+}
