@@ -1,0 +1,60 @@
+{
+  "id": "SqlPicklock",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "15644ae94d940e10a7a7b48e709eb2ff911b1d2c",
+  "entry_point": {
+    "file": "src/resolve.c",
+    "line": 872,
+    "code": "sqlite3AuthRead(pParse,pFJMatch->a[i].pExpr,pSchema,pNC->pSrcList);"
+  },
+  "critical_operation": {
+    "file": "src/auth.c",
+    "line": 152,
+    "code": "if( iDb<0 ){"
+  },
+  "trace": [
+    {
+      "file": "src/resolve.c",
+      "line": "860-873",
+      "code": "lookupname_end: ... for(i=0; i<pFJMatch->nExpr; i++){ sqlite3AuthRead(pParse,pFJMatch->a[i].pExpr,pSchema,pNC->pSrcList); } /* each coalesce() term of an unqualified FULL JOIN USING column is checked with pSchema = the LAST match's schema */"
+    },
+    {
+      "file": "src/resolve.c",
+      "line": "866-873",
+      "code": "if( pFJMatch ){ ... for(i=0; i<pFJMatch->nExpr; i++){ sqlite3AuthRead(pParse,pFJMatch->a[i].pExpr,pSchema,pNC->pSrcList); } /* when the last USING match is a subquery/CTE, pSchema is NULL */"
+    },
+    {
+      "file": "src/auth.c",
+      "line": "150-156",
+      "code": "iDb = sqlite3SchemaToIndex(pParse->db, pSchema); if( iDb<0 ){ /* An attempt to read a column out of a subquery or other temporary table. */ return; } /* authorizer callback never invoked for the earlier real-table terms */"
+    },
+    {
+      "file": "src/auth.c",
+      "line": "182-184",
+      "code": "if( SQLITE_IGNORE==sqlite3AuthReadCol(pParse, pTab->zName, zCol, iDb) ){ pExpr->op = TK_NULL; } /* pre-fix: unreachable for the skipped terms; the host's SQLITE_DENY policy is never consulted */"
+    }
+  ],
+  "preconditions": [
+    "host installs sqlite3_set_authorizer() and relies on it to deny SQLITE_READ on a protected table (documented SQLite access-control API)",
+    "host executes attacker-influenced SQL that may contain an unqualified USING column in a FULL JOIN (or NATURAL FULL JOIN) whose last match is a subquery or CTE",
+    "supported since the FULL JOIN USING rewrite exists; 3.54.1 (latest release) still vulnerable"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "b95bb0a82c5012f260946b043b1b1394f574ae34",
+    "vulnerable_version": "SQLite 3.54.1 (latest release, 2026-10-16; official sqlite-amalgamation-3540100.zip); fix parent 15644ae94d940e10a7a7b48e709eb2ff911b1d2c",
+    "fixed_version": "trunk @ b95bb0a82c5012f260946b043b1b1394f574ae34 (2026-12-20); UNRELEASED (not in any release; newest 3.54.1 lacks the 4-line resolve.c change)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The unmodified SQLite 3.54.1 amalgamation, compiled with zig cc, returns the protected column values ('TOP-SECRET-PW-4F9A') to SELECT x FROM secrets FULL JOIN (SELECT NULL AS x) USING(x) while the host authorizer denies SQLITE_READ on secrets (authorizer deny calls=0). The same amalgamation with the upstream b95bb0a82c50 hunk applied rejects the identical query with 'access to secrets.x is prohibited'.",
+    "real_exploit": {
+      "target": "sqlite/sqlite 3.54.1 authorizer bypass (src/resolve.c lookupName FULL JOIN USING coalesce loop + sqlite3AuthRead early return)",
+      "driver": "build/exploit.c",
+      "backend": "real SQLite 3.54.1 amalgamation (official sqlite.org sqlite-amalgamation-3540100.zip) compiled vuln vs fixed with zig cc; in-process sqlite3_open/sqlite3_set_authorizer/sqlite3_exec over the actual SQLite engine",
+      "marker": "SQL-PICKLOCK-AUTH-BYPASS-CONFIRMED",
+      "demonstrated": "vulnerable 3.54.1 executes the attack query despite the DENY policy and leaks 'TOP-SECRET-PW-4F9A' (authorizer deny calls=0); the fixed build blocks the same query with 'access to secrets.x is prohibited'"
+    }
+  }
+}
