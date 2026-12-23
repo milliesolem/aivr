@@ -1,0 +1,65 @@
+{
+  "id": "SqlOracle",
+  "verdict": "confirmed",
+  "repo": "sqlite/sqlite",
+  "commit": "b95bb0a82c5012f260946b043b1b1394f574ae34",
+  "entry_point": {
+    "file": "src/select.c",
+    "line": 631,
+    "code": "pE1 = sqlite3CreateColumnExpr(db, pSrc, iLeft, iLeftCol);"
+  },
+  "critical_operation": {
+    "file": "src/select.c",
+    "line": 675,
+    "code": "pE2 = sqlite3CreateColumnExpr(db, pSrc, i+1, iRightCol);"
+  },
+  "trace": [
+    {
+      "file": "src/select.c",
+      "line": "551-598",
+      "code": "sqlite3ProcessJoin(): iterate FROM-clause joins and synthesize a USING column list for NATURAL joins (pRight->fg.jointype & JT_NATURAL -> pRight->fg.isUsing = 1)."
+    },
+    {
+      "file": "src/select.c",
+      "line": "621-632",
+      "code": "For each USING column: pE1 = sqlite3CreateColumnExpr(db, pSrc, iLeft, iLeftCol); sqlite3SrcItemColumnUsed(&pSrc->a[iLeft], iLeftCol); /* no sqlite3AuthRead() call checks the protected column on the left side */"
+    },
+    {
+      "file": "src/select.c",
+      "line": "675-686",
+      "code": "pE2 = sqlite3CreateColumnExpr(db, pSrc, i+1, iRightCol); sqlite3SrcItemColumnUsed(pRight, iRightCol); pEq = sqlite3PExpr(pParse, TK_EQ, pE1, pE2); p->pWhere = sqlite3ExprAnd(pParse, p->pWhere, pEq); /* equality constraint reads both join columns without consulting the authorizer */"
+    },
+    {
+      "file": "src/auth.c",
+      "line": "136-184",
+      "code": "sqlite3AuthRead() would call sqlite3AuthReadCol(pParse, pTab->zName, zCol, iDb) and consult db->xAuth for SQLITE_READ, but pre-fix sqlite3ProcessJoin() never invokes it for USING/NATURAL join constraint columns."
+    },
+    {
+      "file": "src/select.c",
+      "line": "537-546 (fixed by 1f7aae0)",
+      "code": "static Expr *joinColumnExpr(...){ ... if( pE && pParse->db->xAuth ){ sqlite3AuthRead(pParse, pE, pE->y.pTab->pSchema, pSrc); } return pE; } /* fix calls the authorizer before building the join equality */"
+    }
+  ],
+  "preconditions": [
+    "host installs sqlite3_set_authorizer() and returns SQLITE_DENY (or SQLITE_IGNORE) for SQLITE_READ on a protected table column",
+    "host prepares attacker-influenced SQL against that same connection, and the attacker can reference the protected table/column name in a USING or NATURAL join",
+    "affected in SQLite 3.55.0 (latest release, 2026-12-07); fix 1f7aae0fce73 is unreleased trunk code"
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "1f7aae0fce73958fcd6392681c720fc0dcd56466",
+    "vulnerable_version": "SQLite 3.55.0 (official sqlite-amalgamation-3550000.zip, SQLITE_SOURCE_ID 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985); vulnerable code also at pre-fix parent b95bb0a82c50",
+    "fixed_version": "trunk @ 1f7aae0fce73958fcd6392681c720fc0dcd56466 (2026-12-20); UNRELEASED (not in 3.55.0 or any release; upstream regression tests auth-9.12 through auth-9.20)",
+    "proof_commands": ["bash run.sh"],
+    "observed_result": "The unmodified SQLite 3.55.0 amalgamation, compiled with zig cc, blocks a direct SELECT pin FROM users LIMIT 1 via the host authorizer ('access to users.pin is prohibited') but executes 10,000 USING-join membership guesses with zero authorizer deny calls during the scan, recovering both protected PIN values 4242 and 9137. The same 3.55.0 amalgamation with the upstream 1f7aae0fce73 hunks applied rejects the identical join prepare with 'access to users.pin is prohibited'.",
+    "real_exploit": {
+      "target": "sqlite/sqlite 3.55.0 authorizer bypass through USING/NATURAL JOIN constraint columns (src/select.c sqlite3ProcessJoin)",
+      "driver": "build/exploit.c",
+      "backend": "real SQLite 3.55.0 amalgamation (official sqlite.org sqlite-amalgamation-3550000.zip) compiled vuln vs fixed with zig cc; in-process sqlite3_open/sqlite3_set_authorizer/sqlite3_prepare_v2/sqlite3_step over the actual SQLite engine",
+      "marker": "SQL-ORACLE-JOIN-AUTHZ-LEAK-CONFIRMED",
+      "demonstrated": "vulnerable 3.55.0 denies direct reads of users.pin but answers the USING-join membership oracle for every guess (authorizer deny calls during scan=0), allowing brute-force recovery of protected PINs 4242 and 9137; fixed build blocks the join prepare with 'access to users.pin is prohibited'"
+    }
+  }
+}
