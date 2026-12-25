@@ -1,0 +1,93 @@
+commit 83ef3a465137a5cbddd9a41a3f426ffb105d6510
+Author: Daniel Garcia Moreno <daniel.garcia@suse.com>
+Date:   Tue Dec 22 12:10:56 2026 +0100
+
+    xmlreader: Clean up reader ctxt in xmlTextReaderSetup
+    
+    Make sure to reset the reader ctxt and reader->faketext before calling
+    xmlCtxtReset, so the vctxt is cleaned up correctly, the myDoc is freed
+    accordingly and the faketext node is also freed and reset.
+    
+    Fix https://gitlab.gnome.org/GNOME/libxml2/-/work_items/1163
+
+diff --git a/xmlreader.c b/xmlreader.c
+index 7b3d6c3..73e9733 100644
+--- a/xmlreader.c
++++ b/xmlreader.c
+@@ -2190,6 +2190,33 @@ xmlFreeTextReader(xmlTextReader *reader) {
+  *									*
+  ************************************************************************/
+ 
++static void
++xmlTextReaderCtxtCleanup(xmlTextReader *reader) {
++    if (reader->ctxt == NULL) {
++        return;
++    }
++
++#ifdef LIBXML_VALID_ENABLED
++    if ((reader->ctxt->vctxt.vstateTab != NULL) &&
++        (reader->ctxt->vctxt.vstateMax > 0)){
++#ifdef LIBXML_REGEXP_ENABLED
++        while (reader->ctxt->vctxt.vstateNr > 0)
++            xmlValidatePopElement(&reader->ctxt->vctxt, NULL, NULL, NULL);
++#endif /* LIBXML_REGEXP_ENABLED */
++        xmlFree(reader->ctxt->vctxt.vstateTab);
++        reader->ctxt->vctxt.vstateTab = NULL;
++        reader->ctxt->vctxt.vstateMax = 0;
++    }
++#endif /* LIBXML_VALID_ENABLED */
++    if (reader->ctxt->myDoc != NULL) {
++        if (reader->preserve == 0)
++            xmlTextReaderFreeDoc(reader, reader->ctxt->myDoc);
++        reader->ctxt->myDoc = NULL;
++        reader->preserve = 0;
++        reader->preserves = 0;
++    }
++}
++
+ /**
+  * This method releases any resources allocated by the current instance
+  * changes the state to Closed and close any underlying input.
+@@ -2209,24 +2236,8 @@ xmlTextReaderClose(xmlTextReader *reader) {
+         reader->faketext = NULL;
+     }
+     if (reader->ctxt != NULL) {
+-#ifdef LIBXML_VALID_ENABLED
+-	if ((reader->ctxt->vctxt.vstateTab != NULL) &&
+-	    (reader->ctxt->vctxt.vstateMax > 0)){
+-#ifdef LIBXML_REGEXP_ENABLED
+-            while (reader->ctxt->vctxt.vstateNr > 0)
+-                xmlValidatePopElement(&reader->ctxt->vctxt, NULL, NULL, NULL);
+-#endif /* LIBXML_REGEXP_ENABLED */
+-	    xmlFree(reader->ctxt->vctxt.vstateTab);
+-	    reader->ctxt->vctxt.vstateTab = NULL;
+-	    reader->ctxt->vctxt.vstateMax = 0;
+-	}
+-#endif /* LIBXML_VALID_ENABLED */
+-	xmlStopParser(reader->ctxt);
+-	if (reader->ctxt->myDoc != NULL) {
+-	    if (reader->preserve == 0)
+-		xmlTextReaderFreeDoc(reader, reader->ctxt->myDoc);
+-	    reader->ctxt->myDoc = NULL;
+-	}
++        xmlStopParser(reader->ctxt);
++        xmlTextReaderCtxtCleanup(reader);
+     }
+     if ((reader->input != NULL)  && (reader->allocs & XML_TEXTREADER_INPUT)) {
+ 	xmlFreeParserInputBuffer(reader->input);
+@@ -4803,10 +4814,11 @@ xmlTextReaderSetup(xmlTextReader *reader,
+ 	    xmlParserInputPtr inputStream;
+ 	    xmlParserInputBufferPtr buf;
+ 
+-            if (reader->preserve != 0)
+-                reader->ctxt->myDoc = NULL;
+-            reader->preserve = 0;
+-            reader->preserves = 0;
++            if (reader->faketext != NULL) {
++                xmlFreeNode(reader->faketext);
++                reader->faketext = NULL;
++            }
++            xmlTextReaderCtxtCleanup(reader);
+ 
+ 	    xmlCtxtReset(reader->ctxt);
+ 	    buf = xmlAllocParserInputBuffer(XML_CHAR_ENCODING_NONE);

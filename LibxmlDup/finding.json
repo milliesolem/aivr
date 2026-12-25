@@ -1,0 +1,67 @@
+{
+  "id": "LibxmlDup",
+  "verdict": "confirmed",
+  "repo": "GNOME/libxml2",
+  "commit": "96498992efa48d52b0e8b83058bd88dbdaf153c1",
+  "entry_point": {
+    "file": "xmlreader.c",
+    "line": 3905,
+    "code": "reader->preserve = 1;"
+  },
+  "critical_operation": {
+    "file": "xmlreader.c",
+    "line": 4805,
+    "code": "xmlCtxtReset(reader->ctxt);"
+  },
+  "trace": [
+    {
+      "file": "xmlreader.c",
+      "line": "3897-3906",
+      "code": "xmlTextReaderCurrentDoc(): after confirming reader->ctxt->myDoc != NULL, sets reader->preserve = 1 and returns reader->ctxt->myDoc. The API documentation states the reader will not destroy the document and the caller must call xmlFreeDoc() on the result."
+    },
+    {
+      "file": "xmlreader.c",
+      "line": "4714-4805",
+      "code": "Reusing the reader via xmlReaderNewMemory() enters xmlTextReaderSetup() with reader->ctxt != NULL; the reuse branch calls xmlCtxtReset(reader->ctxt) without checking reader->preserve (v2.15.4)."
+    },
+    {
+      "file": "parser.c",
+      "line": "13088-13089",
+      "code": "if (ctxt->myDoc != NULL) xmlFreeDoc(ctxt->myDoc); ctxt->myDoc = NULL; -- xmlCtxtReset() frees the same document still held by the caller."
+    },
+    {
+      "file": "exploit.c",
+      "line": "62",
+      "code": "xmlFreeDoc(doc); -- the caller follows the documented contract on the dangling pointer; glibc tcache detects the double free and aborts (SIGABRT, exit 134)."
+    },
+    {
+      "file": "xmlreader.c",
+      "line": "4803-4809 (fixed by 25e4149, completed by 83ef3a4)",
+      "code": "if (reader->preserve != 0) reader->ctxt->myDoc = NULL; reader->preserve = 0; reader->preserves = 0; before xmlCtxtReset(); 83ef3a4 consolidates this into xmlTextReaderCtxtCleanup() and also frees reader->faketext/vctxt state."
+    }
+  ],
+  "preconditions": [
+    "Application reuses one xmlTextReader across documents through xmlTextReaderSetup() (e.g., xmlReaderNewMemory()/xmlReaderNewDoc()).",
+    "Application obtains the parsed document through xmlTextReaderCurrentDoc() and later calls xmlFreeDoc() on it, as the API contract requires.",
+    "Attacker supplies the XML content; one well-formed document is sufficient to allocate the document that gets freed during reader reuse."
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:N/I:N/A:H",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "83ef3a465137a5cbddd9a41a3f426ffb105d6510",
+    "vulnerable_version": "libxml2 v2.15.4 (latest release tag, commit 96498992efa48d52b0e8b83058bd88dbdaf153c1; xmlreader.c sha256 c6820eb7f3563845629ae1a0fb06ed2fffb4fcabd90e6a7a6404481cf30f4def)",
+    "fixed_version": "libxml2 master 83ef3a465137a5cbddd9a41a3f426ffb105d6510 (2026-12-22, contains 25e41493d7e078b549bc6d7c6db34fe9378d44bd 'xmlreader: do not free the doc when reader->preserve' and cleanup 83ef3a4); UNRELEASED",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "The unmodified libxml2 v2.15.4 release tarball, built offline with cmake+ninja+zig cc, aborts deterministically with 'free(): double free detected in tcache 2' (exit 134) after the driver parses XML, calls xmlTextReaderCurrentDoc(), reuses the same reader with xmlReaderNewMemory(), then calls xmlFreeDoc() on the returned document. Rebuilding the identical source with only xmlreader.c replaced by upstream fixed 83ef3a4 (which contains 25e4149) makes the same driver exit 0 with '[+] driver completed without abort (fixed build)'.",
+    "real_exploit": {
+      "target": "GNOME/libxml2 v2.15.4 xmlTextReader document lifetime across reader reuse (xmlTextReaderCurrentDoc + xmlReaderNewMemory -> xmlFreeDoc double free)",
+      "driver": "exploit.c",
+      "backend": "real libxml2 v2.15.4 source (official v2.15.4 tag tarball, commit 96498992) built from source with zig cc and linked into the driver; differential control rebuilds the same tree after replacing xmlreader.c with upstream commit 83ef3a4's fixed file (including 25e4149)",
+      "marker": "LIBXMLDUP-DOUBLE-FREE-CONFIRMED",
+      "demonstrated": "Unmodified v2.15.4 deterministically aborts in glibc tcache double-free detection during the caller's documented xmlFreeDoc() after reader reuse has already freed the preserve-requested document; the upstream-fixed build completes the identical call sequence with exit code 0."
+    }
+  }
+}

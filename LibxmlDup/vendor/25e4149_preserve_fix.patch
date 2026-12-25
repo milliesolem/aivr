@@ -1,0 +1,25 @@
+commit 25e41493d7e078b549bc6d7c6db34fe9378d44bd
+Author: Daniel Garcia Moreno <daniel.garcia@suse.com>
+Date:   Fri Dec 18 13:50:32 2026 +0100
+
+    xmlreader: do not free the doc when reader->preserve
+    
+    This patch makes sure to do not free the doc when reusing the
+    xmlTextReader, if reader->preserve is true.
+
+diff --git a/xmlreader.c b/xmlreader.c
+index 9a968b3..7b3d6c3 100644
+--- a/xmlreader.c
++++ b/xmlreader.c
+@@ -4803,6 +4803,11 @@ xmlTextReaderSetup(xmlTextReader *reader,
+ 	    xmlParserInputPtr inputStream;
+ 	    xmlParserInputBufferPtr buf;
+ 
++            if (reader->preserve != 0)
++                reader->ctxt->myDoc = NULL;
++            reader->preserve = 0;
++            reader->preserves = 0;
++
+ 	    xmlCtxtReset(reader->ctxt);
+ 	    buf = xmlAllocParserInputBuffer(XML_CHAR_ENCODING_NONE);
+ 	    if (buf == NULL) return(-1);
