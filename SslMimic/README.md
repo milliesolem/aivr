@@ -8,7 +8,7 @@
 `python3 drawing_board/prominence.py --wildcard openssl/openssl` returns **PASS** (tier 0 CORE INFRA, language C, 31,794 stars, 11,772 forks, score 74.0 vs threshold 70.0; see "Prominence" below). No tier file was edited.
 
 **Vulnerable source:** tag `openssl-4.1.1` (annotated tag commit `e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39`, release 2026-12-01), `providers/implementations/ciphers/ciphercommon_ccm.c` and `providers/implementations/include/prov/ciphercommon_ccm.h`.
-**Fix:** commit [`e1f2d49c2caeab29ecfd2998f42e29479c46f979`](https://github.com/openssl/openssl/commit/e1f2d49c2caeab29ecfd2998f42e29479c46f979) ("CCM: reject a second AAD or payload update. Fixes CVE-2026-107495", PR [#33903](https://github.com/openssl/openssl/pull/33903), merged 2026-12-23) plus regression test [`e5afbdabe49c693ec7b6548399081fa05a3ec1cb`](https://github.com/openssl/openssl/commit/e5afbdabe49c693ec7b6548399081fa05a3ec1cb). The fix is in master only; no 4.1.x release contains it yet.
+**Fix:** commit [`e1f2d49c2caeab29ecfd2998f42e29479c46f979`](https://github.com/openssl/openssl/commit/e1f2d49c2caeab29ecfd2998f42e29479c46f979) ("CCM: reject a second AAD or payload update. Fixes CVE-2026-107495", merged to master 2026-12-23, PR [#33903](https://github.com/openssl/openssl/pull/33903)) plus regression test [`e5afbdabe49c693ec7b6548399081fa05a3ec1cb`](https://github.com/openssl/openssl/commit/e5afbdabe49c693ec7b6548399081fa05a3ec1cb). The fix is in master only; no 4.1.x release contains it yet.
 
 ## Root cause
 
@@ -65,7 +65,7 @@ Marker: `SSLMIMIC-CCM-PARTIAL-AAD-AUTH-CONFIRMED`.
 
 ## Exploitability / preconditions
 
-- An application must feed AAD to AES-CCM through multiple `EVP_EncryptUpdate`/`EVP_DecryptUpdate` calls (a natural streaming pattern, and the reason the API returns success instead of error). Integrations that pass AAD in one call are unaffected.
+- An application must call the EVP update API in an out-of-order or repeated pattern accepted by the bug: AAD split across multiple `EVP_EncryptUpdate`/`EVP_DecryptUpdate` calls (a natural streaming pattern, and the reason the API returns success instead of error), a second message-length update, or AAD after the payload. Integrations that pass length, AAD and payload once in order are unaffected.
 - A network attacker able to modify the AAD in transit can then alter the earlier AAD chunk(s) without causing tag-verification failure, defeating the AEAD authentication guarantee for those bytes. The impact depends on what the application puts in AAD (e.g., protocol headers/identity metadata); the library API itself silently mis-authenticates data.
 - Fix is unreleased as of OpenSSL 4.1.1; no CVE record was yet available from cveawg, but the upstream commit, PR, and regression test all explicitly name CVE-2026-107495.
 - Severity is medium rather than high because exploitation requires the split-AAD calling pattern (`AC:H`); the demonstrated effect is full integrity loss for the earlier AAD bytes (`I:H`).
