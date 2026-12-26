@@ -1,0 +1,72 @@
+{
+  "id": "SslMimic",
+  "verdict": "confirmed",
+  "repo": "openssl/openssl",
+  "commit": "e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39",
+  "entry_point": {
+    "file": "providers/implementations/ciphers/ciphercommon_ccm.c",
+    "line": 419,
+    "code": "if (!hw->setaad(ctx, in, len))"
+  },
+  "critical_operation": {
+    "file": "providers/implementations/ciphers/ciphercommon_ccm.c",
+    "line": 428,
+    "code": "if (!hw->auth_encrypt(ctx, in, out, len, NULL, 0))"
+  },
+  "trace": [
+    {
+      "file": "providers/implementations/ciphers/ciphercommon_ccm.c",
+      "line": "411-421",
+      "code": "ccm_cipher_internal(): when out == NULL, an in != NULL update calls hw->setaad(ctx, in, len) without checking whether AAD was already passed; a second AAD update is accepted and calls CRYPTO_ccm128_aad() again."
+    },
+    {
+      "file": "providers/implementations/include/prov/ciphercommon_ccm.h",
+      "line": "41-44",
+      "code": "PROV_CCM_CTX has key_set, iv_set, tag_set and len_set bitfields but no aad_set/len-consumed state, so ccm_cipher_internal() cannot detect out-of-order updates."
+    },
+    {
+      "file": "crypto/modes/ccm128.c",
+      "line": "68-82",
+      "code": "CRYPTO_ccm128_aad() sets the Adata flag and XORs the chunk length into a fresh B0 block; calling it a second time overwrites the CMAC state from the first AAD chunk, so only the last chunk contributes to the tag."
+    },
+    {
+      "file": "providers/implementations/ciphers/ciphercommon_ccm.c",
+      "line": "427-430",
+      "code": "On encryption hw->auth_encrypt() finalizes the tag over whatever CMAC state remains and sets ctx->tag_set = 1; a second length or late AAD update is likewise accepted and changes the tag."
+    },
+    {
+      "file": "driver.c",
+      "line": "216-244",
+      "code": "Real OpenSSL 4.1.1: 32-byte AAD split into two 16-byte updates returns success with tag 96ab163f3569e8c814e0b13f (not the one-shot tag f069b7108a4779c23eb04c08); decrypt with a bit flipped in the first AAD chunk still succeeds and returns the plaintext."
+    },
+    {
+      "file": "providers/implementations/ciphers/ciphercommon_ccm.c",
+      "line": "424-452 (fixed by e1f2d49c2c)",
+      "code": "Fix adds ctx->aad_set, rejects a second message length (ctx->len_set), a second AAD (ctx->aad_set) or AAD after payload (ctx->enc && ctx->tag_set) and a second payload with PROV_R_UPDATE_CALL_OUT_OF_ORDER; patched 4.1.1 rejects all three sequences with reason 240."
+    }
+  ],
+  "preconditions": [
+    "Application calls EVP_EncryptUpdate/EVP_DecryptUpdate for AES-CCM AAD in more than one call (split AAD), or performs a second message-length / late AAD update.",
+    "Attacker can modify the AAD bytes in transit (or otherwise influence the earlier AAD chunk that the application believes is authenticated).",
+    "Victim uses OpenSSL 4.1.1's AES-CCM provider; the fix e1f2d49c2c is unreleased as of 4.1.1."
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N",
+  "reachable_if_trusted_input": true,
+  "evidence": {
+    "fixed_commit": "e1f2d49c2caeab29ecfd2998f42e29479c46f979",
+    "vulnerable_version": "OpenSSL 4.1.1 (tag commit e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39, released 2026-12-01)",
+    "fixed_version": "openssl/openssl master e1f2d49c2caeab29ecfd2998f42e29479c46f979 (PR #33903 merged 2026-12-23; test e5afbdabe49c693ec7b6548399081fa05a3ec1cb); UNRELEASED",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "Unmodified OpenSSL 4.1.1 libcrypto.a, built in the PoC from the vendored official openssl-4.1.1 tarball, accepts a 32-byte AAD split across two EVP_EncryptUpdate calls and returns a tag that differs from the one-shot RFC 3610 tag; decrypting with that tag succeeds after flipping a byte in the first AAD chunk (first chunk unauthenticated) while tampering with the second chunk fails. The same tree with upstream fix e1f2d49c2c applied rejects the second AAD, second message-length, and late-AAD calls with PROV_R_UPDATE_CALL_OUT_OF_ORDER (240).",
+    "real_exploit": {
+      "target": "OpenSSL 4.1.1 AES-CCM provider (providers/implementations/ciphers/ciphercommon_ccm.c)",
+      "driver": "run.sh",
+      "backend": "real OpenSSL 4.1.1 official release source built with zig cc into libcrypto.a, compared against the identical source with upstream fix e1f2d49c2c applied (rebuilt libcrypto.a)",
+      "marker": "SSLMIMIC-CCM-PARTIAL-AAD-AUTH-CONFIRMED",
+      "demonstrated": "OpenSSL 4.1.1 accepts split AAD and produces a tag over only the last AAD chunk: tampering with the first 16-byte AAD chunk still decrypts and verifies; fixed build rejects the second AAD/length/late-AAD update with PROV_R_UPDATE_CALL_OUT_OF_ORDER."
+    }
+  }
+}
