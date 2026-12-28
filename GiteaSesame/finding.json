@@ -1,0 +1,68 @@
+{
+  "id": "GiteaSesame",
+  "verdict": "confirmed",
+  "repo": "go-gitea/gitea",
+  "commit": "e8593fc0200c32cf9a6511de73fe87d93f8fceb2",
+  "entry_point": {
+    "file": "routers/web/auth/auth.go",
+    "line": 333,
+    "code": "if source.TwoFactorShouldSkip() {"
+  },
+  "critical_operation": {
+    "file": "models/auth/source.go",
+    "line": 213,
+    "code": "return source.TwoFactorPolicy == \"skip\""
+  },
+  "trace": [
+    {
+      "file": "models/auth/source.go",
+      "line": "212-214",
+      "code": "func (source *Source) TwoFactorShouldSkip() bool { return source.TwoFactorPolicy == \"skip\" } — the helper treats 'skip' as applicable to every authentication path, including local-password sign-in for accounts linked to an OAuth2 source."
+    },
+    {
+      "file": "routers/web/auth/auth.go",
+      "line": "333-336",
+      "code": "if source.TwoFactorShouldSkip() { handleSignIn(ctx, u, form.Remember); return } — after UserSignIn verifies the local password, the web login completes immediately without checking auth.HasTwoFactorOrWebAuthn or redirecting to /user/webauthn|/user/two_factor."
+    },
+    {
+      "file": "services/auth/basic.go",
+      "line": "156-169",
+      "code": "if !source.TwoFactorShouldSkip() { ... HasWebAuthnRegistrationsByUID ... return ErrUserAuthMessage(\"basic authorization is not allowed while WebAuthn enrolled\") ... validateTOTP(...) } — HTTP Basic auth skips both the WebAuthn rejection and the TOTP validation when the OAuth2 source has two_factor_policy=skip."
+    },
+    {
+      "file": "services/auth/source/oauth2/source_authenticate.go",
+      "line": "13-19",
+      "code": "func (source *Source) Authenticate(ctx, user, login, password) { return db.Authenticate(ctx, user, login, password) } // NB: Oauth2 does not implement LocalTwoFASkipper for password authentication as its password authentication drops to db authentication — the OAuth2 provider callback is not involved; Gitea validates the password against its own database, so skipping local 2FA lets a password-only request bypass the second factor the user enrolled in Gitea."
+    },
+    {
+      "file": "services/auth/signin.go (fixed by 04fa0f038399)",
+      "line": "149-152, fixed",
+      "code": "func SkipTwoFactorForPasswordSignIn(source *auth.Source) bool { return !source.IsOAuth2() && source.TwoFactorShouldSkip() } — fix changes auth.go:333 and basic.go:156 to call this helper, so OAuth2 sources no longer skip local 2FA for password/Basic sign-in while OAuth2 provider callback remains exempt."
+    }
+  ],
+  "preconditions": [
+    "Gitea v28.5.0 (or an earlier version with the same logic) has an OAuth2 authentication source configured with the 'Skip local 2FA' policy (two_factor_policy=skip).",
+    "The victim account is associated with that OAuth2 source (login_type=OAuth2, login_source=source id), still has a usable local password, and has a second factor enrolled (WebAuthn or TOTP).",
+    "Attacker knows the victim's local password (e.g. leaked, phished, or reused password) but does not possess the second factor; Basic auth and web sign-in are enabled."
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "04fa0f0383998598ff466812867cba64516678f2 (PR #40636, merged 2026-12-23T14:00:06Z; fixes issue #35426)",
+    "vulnerable_version": "Gitea v28.5.0 (tag commit e8593fc0200c32cf9a6511de73fe87d93f8fceb2)",
+    "fixed_version": "go-gitea/gitea commit 04fa0f0383998598ff466812867cba64516678f2 (post-v28.5.0 main; no fixed stable tag verified as of 2026-12-28)",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "Two real Gitea binaries (v28.5.0 vs same tree + 04fa0f038399) were run against identical freshly-migrated SQLite instances where victim has a local password, belongs to an OAuth2 source with --skip-local-2fa, and has an enrolled WebAuthn credential. Vulnerable v28.5.0: anonymous /api/v1/user -> 401; Basic auth without X-Gitea-OTP -> HTTP 200 returning victim JSON; POST /user/login with password only -> 303 Location / and the resulting cookie gets HTTP 200 on /user/settings. Fixed 04fa0f038399: anonymous -> 401; Basic auth without OTP -> HTTP 401 'basic authorization is not allowed while WebAuthn enrolled'; POST /user/login -> 303 Location /user/webauthn; cookie gets 303 to /user/login on /user/settings (no authenticated session). run.sh exits 0 only on this differential.",
+    "real_exploit": {
+      "target": "go-gitea/gitea v28.5.0 (commit e8593fc0200c32cf9a6511de73fe87d93f8fceb2) password/Basic-auth 2FA bypass for OAuth2 'Skip local 2FA' source users",
+      "driver": "exploit.py",
+      "backend": "Real Gitea v28.5.0 and fixed 04fa0f038399 binaries built from upstream Go source, each serving a real SQLite-backed HTTP instance with Gitea's own CLI-created user, OAuth2 skip-policy source, linked victim account, and enrolled WebAuthn credential",
+      "marker": "RESULT: GiteaSesame EXPLOITED",
+      "demonstrated": "With only the victim's local password (no OTP header, no WebAuthn assertion), the real vulnerable binary authenticates the user through both HTTP Basic auth (API returns victim JSON, HTTP 200) and the web password form (303 to /, authenticated /user/settings 200). The real fixed binary returns 401 for Basic auth with the WebAuthn-enrollment error and redirects the password form to /user/webauthn with no session."
+    },
+    "notes": "Wildcard finding; no CVE/GHSA identified as of 2026-12-28. Upstream fix 04fa0f038399 is 'fix(auth): don't skip 2FA on password sign-in for OAuth2 source users (#40636)' referencing issue #35426. CVSS 3.1 6.8 Medium (AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N): requires OAuth2 skip policy, a linked victim with local password + enrolled 2FA, and knowledge of the password; bypasses Gitea's explicitly enrolled second factor for API and web login."
+  }
+}
