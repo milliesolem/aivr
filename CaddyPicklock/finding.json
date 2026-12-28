@@ -1,0 +1,68 @@
+{
+  "id": "CaddyPicklock",
+  "verdict": "confirmed",
+  "repo": "caddyserver/caddy",
+  "commit": "0d98caea58f794f88e709b1bef2880996a471bca",
+  "entry_point": {
+    "file": "modules/caddyhttp/matchers.go",
+    "line": 435,
+    "code": "func (m MatchPath) MatchWithError(r *http.Request) (bool, error) {"
+  },
+  "critical_operation": {
+    "file": "modules/caddyhttp/matchers.go",
+    "line": 486,
+    "code": "reqPathForPattern := CleanPath(escapedPath, mergeSlashes)"
+  },
+  "trace": [
+    {
+      "file": "modules/caddyhttp/matchers.go",
+      "line": "479-492",
+      "code": "if strings.Contains(matchPattern, \"%\") { escapedPath := r.URL.EscapedPath(); ... reqPathForPattern := CleanPath(escapedPath, mergeSlashes); if m.matchPatternWithEscapeSequence(reqPathForPattern, matchPattern) { return true, nil }; ... continue } — special-case branch for patterns containing '%': only the raw escaped path (CleanPath on the escaped string, which leaves %2e%2e/%2f/%2F untouched) is tested, then the matcher continues without ever checking the decoded r.URL.Path."
+    },
+    {
+      "file": "modules/caddyhttp/matchers.go",
+      "line": "545-663",
+      "code": "func (MatchPath) matchPatternWithEscapeSequence(escapedPath, matchPath string) bool { ... matches, _ := path.Match(matchPath, strings.ToLower(sb.String())); return matches } — '/uploads/%*' is tested against the unresolved escaped path, so /x/%2e%2e/uploads/shell.php, /dirindex/x%2f..%2f..%2fuploads%2fshell.php and /%2Fuploads/shell.php fail to match (and '/adm%20panel/*' fails for /x/%2e%2e/adm%20panel/tool.php)."
+    },
+    {
+      "file": "modules/caddyhttp/fileserver/staticfiles.go",
+      "line": "277, 303",
+      "code": "func (fsrv *FileServer) ServeHTTP(...) { ... filename := strings.TrimSuffix(caddyhttp.SanitizedPathJoin(root, r.URL.Path), \"/\") } — the downstream handler acts on the DECODED r.URL.Path, a different interpretation of the same request."
+    },
+    {
+      "file": "modules/caddyhttp/caddyhttp.go",
+      "line": "252-258",
+      "code": "func SanitizedPathJoin(root, reqPath string) string { ... relPath := path.Clean(\"/\" + reqPath)[1:] ... } — path.Clean(\"/\" + \"/x/../uploads/shell.php\") resolves to \"/uploads/shell.php\", inside the served root, and file_server reads and serves the guarded file."
+    },
+    {
+      "file": "modules/caddyhttp/matchers.go",
+      "line": "492-500, 563-618, 745-748 (fixed by 924072a1 + 1971eb8b)",
+      "code": "Fix resolves escaped dot segments and slashes before matching: resolvedPath := resolveEscapedPath(escapedPath, true, true); if m.matchPatternWithEscapeSequence(resolvedPath, matchPattern) { return true, nil }. resolveEscapedPath() splits on %2f/%2F and resolves %2e/%2E dot segments as handlers do; the trailing wildcard '%*' is also treated as a prefix match. Fixed binary refuses all payloads with 403."
+    }
+  ],
+  "preconditions": [
+    "Caddy v2.11.9 (or earlier) serving files or proxying routes with a built-in handler such as file_server",
+    "A path-based access guard whose pattern contains a percent escape (documented escaped-wildcard syntax such as `%*` or escaped characters such as `%20`) placed before the handler, e.g. `@denied path /uploads/%*` + `respond @denied 403`",
+    "Attacker can send unauthenticated HTTP requests with arbitrary percent-encoded paths"
+  ],
+  "severity_claim": "high",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "1971eb8bcab1cf2f4a5ef0283ce4e39efdbf759e (second fix, PR #8584; builds on 924072a1ead8ad6843e0b45299dccf6b72f18f12, PR #8547)",
+    "vulnerable_version": "Caddy v2.11.9 (tag v2.11.9 dereferences to 0d98caea58f794f88e709b1bef2880996a471bca, latest public release as of 2026-12-27); modules/caddyhttp/matchers.go matches escaped patterns only against r.URL.EscapedPath() and has no resolveEscapedPath()",
+    "fixed_version": "unreleased master @ 1971eb8bcab1cf2f4a5ef0283ce4e39efdbf759e (2026-12-24); latest public tag is still v2.11.9",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "Real Caddy v2.11.9 cmd/caddy binary (commit 0d98caea) vs real fixed binary built from commit 1971eb8bcab1: direct GET /uploads/shell.php -> 403 on both (guard fires normally); control GET /ok/page.php -> 200 on both; vulnerable serves protected /uploads/shell.php (HTTP 200 + SECRET-FLAG{CaddyPicklock-path-matcher-bypass}) for all 3 encoded traversal payloads: /x/%2e%2e/uploads/shell.php, /dirindex/x%2f..%2f..%2fuploads%2fshell.php, /%2Fuploads/shell.php; vulnerable also serves the guarded /adm%20panel/tool.php (HTTP 200 + SECRET-TOOL...) via /x/%2e%2e/adm%20panel/tool.php. Fixed binary returns 403 for all 4 bypass payloads.",
+    "real_exploit": {
+      "target": "github.com/caddyserver/caddy v2.11.9 (commit 0d98caea58f794f88e709b1bef2880996a471bca) — the real cmd/caddy binary built from upstream source, running the real http.matchers.path, http.handlers.static_response and file_server modules",
+      "driver": "exploit.py",
+      "backend": "the real Caddy HTTP server serving a staged filesystem whose /uploads/shell.php and /adm panel/tool.php files are protected by a preceding path matcher (@denied path /uploads/%* /adm%20panel/* + respond 403) before file_server",
+      "marker": "RESULT: CaddyPicklock EXPLOITED",
+      "demonstrated": "Real vulnerable Caddy serves the protected files over HTTP 200 with their secret contents for encoded dot-segment, encoded-slash and encoded-leading-slash requests while returning 403 for the direct guarded path; the real fixed Caddy (commits 924072a1 + 1971eb8b) returns 403 for every bypass request. Differential vuln-vs-fixed on the actual binaries, exit 0."
+    },
+    "notes": "No public CVE/GHSA as of 2026-12-27. Fixes 924072a1ead8ad6843e0b45299dccf6b72f18f12 (PR #8547, 2026-12-24T11:05:57Z) and 1971eb8bcab1cf2f4a5ef0283ce4e39efdbf759e (PR #8584, 2026-12-24T12:36:52Z) are unreleased; v2.11.9 predates both. The bypass is confined to the served root (SanitizedPathJoin anchors paths), so impact is unauthorized read of files/routes the path guard was meant to protect, not arbitrary filesystem escape. The affected pattern class is any path matcher containing '%' (e.g. Caddy's documented escaped wildcard `%*` or escaped characters like `%20`)."
+  }
+}
