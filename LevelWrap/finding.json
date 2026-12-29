@@ -1,0 +1,68 @@
+{
+  "id": "LevelWrap",
+  "verdict": "confirmed",
+  "repo": "google/leveldb",
+  "commit": "29465588d3dfdc80fba5e198037582b8fdb5dd60",
+  "entry_point": {
+    "file": "table/block.cc",
+    "line": 264,
+    "code": "p = DecodeEntry(p, limit, &shared, &non_shared, &value_length);"
+  },
+  "critical_operation": {
+    "file": "table/block.cc",
+    "line": 271,
+    "code": "value_ = Slice(p + non_shared, value_length);"
+  },
+  "trace": [
+    {
+      "file": "table/block.cc",
+      "line": "55-75 (v1.23 tag 99b3c03b)",
+      "code": "DecodeEntry decodes shared, non_shared and value_length as uint32_t, then performs the bounds check if (static_cast<uint32_t>(limit - p) < (*non_shared + *value_length)) return nullptr;. The addition is 32-bit and wraps: non_shared=1 plus value_length=0xffffffff equals 0, so the check compares remaining bytes against 0 and accepts the entry."
+    },
+    {
+      "file": "table/block.cc",
+      "line": "251-271",
+      "code": "Block::Iter::ParseNextKey calls DecodeEntry, appends non_shared bytes to key_, and constructs value_ = Slice(p + non_shared, value_length). With the wrapped check accepted, value_ becomes a 4,294,967,295-byte slice over a 72-byte heap block."
+    },
+    {
+      "file": "table/table.cc",
+      "line": "38, 153-197, 208-213",
+      "code": "Table::Open reads the footer and index block; Table::NewIterator wires the index iterator to BlockReader, which decodes the attacker-controlled BlockHandle and reads the crafted data block with CRC verification."
+    },
+    {
+      "file": "table/two_level_iterator.cc",
+      "line": "106-141, 165-223",
+      "code": "TwoLevelIterator::Seek/SeekToFirst opens the data block selected by the index entry and calls Block::Iter::Seek, exposing the forged value slice through Iterator::value()."
+    },
+    {
+      "file": "table/block.cc",
+      "line": "71-73 (fixed by 29465588)",
+      "code": "Fix checks the lengths separately: if (static_cast<uint32_t>(limit - p) < *non_shared || static_cast<uint32_t>(limit - p) - *non_shared < *value_length) return nullptr;. The fixed parser rejects the crafted entry with Corruption('bad entry in block') and never constructs the forged slice."
+    }
+  ],
+  "preconditions": [
+    "Application parses an attacker-supplied or untrusted LevelDB SSTable/.ldb table (for example an imported database, synced snapshot, backup, or user-uploaded table file).",
+    "The application iterates/seeks the table or reads the returned value (DB::Get, NewIterator/Seek/Next, or a value copy).",
+    "No credentials or write access to the running service are required; the malicious table must reach the parser (AV:L, UI:R for opening/importing it)."
+  ],
+  "severity_claim": "medium",
+  "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "29465588d3dfdc80fba5e198037582b8fdb5dd60 (google/leveldb main, commit date 2026-11-12T20:07:03Z: 'Prevent potential integer overflow when validating block entry lengths.')",
+    "vulnerable_version": "google/leveldb v1.23 (latest release tag, commit 99b3c03b3284f5886f9ef9a4ef703d57373e61be); table/block.cc:71 uses the one-part uint32_t sum check",
+    "fixed_version": "google/leveldb main at 29465588d3dfdc80fba5e198037582b8fdb5dd60; no release tag contains the fix as of 2026-12-29 (latest tag remains 1.23)",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "run.sh compiles the real vendored LevelDB v1.23 parser and an otherwise identical fixed build (exact production hunk of 29465588 applied to table/block.cc) with clang++. Against a crafted SSTable with non_shared=1 and value_length=0xffffffff, the vulnerable parser returns ITERATOR_VALID key=a value_size=4294967295 status=OK and the child process probing the last byte of the forged slice dies with SIGSEGV (OOB_READ_SIGNAL=11). The fixed parser returns ITERATOR_INVALID status=Corruption: bad entry in block with no out-of-bounds read.",
+    "real_exploit": {
+      "target": "google/leveldb v1.23 (commit 99b3c03b3284f5886f9ef9a4ef703d57373e61be) Table/Block SSTable parser, real library code",
+      "driver": "harness.cc",
+      "backend": "Vendored LevelDB v1.23 source (include/, port/, table/, util/) compiled into the harness; the vulnerable and fixed binaries both execute the real Table::Open -> TwoLevelIterator -> Block::Iter::ParseNextKey -> DecodeEntry path against a crafted on-disk SSTable with valid block CRCs and footer magic",
+      "marker": "LEVELDB-ENTRY-LENGTH-OVERFLOW-CONFIRMED",
+      "demonstrated": "A crafted 144-byte SSTable passes Table::Open and yields a valid iterator whose value slice has length 4294967295 over a 72-byte heap block; reading it crashes the child with SIGSEGV (out-of-bounds heap read). Applying the exact 29465588 DecodeEntry fix makes the same table return Corruption('bad entry in block') and no OOB read. Differential verified by run.sh with exit 0."
+    },
+    "notes": "Wildcard finding; no CVE/GHSA identified as of 2026-12-29. CVSS 3.1 5.5 Medium (AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H) is conservative: demonstrated effect is a deterministic out-of-bounds heap read / process crash (CWE-190 integer overflow leading to CWE-125 OOB read). If an application reflects the returned value to an attacker, the same forged slice could disclose adjacent process memory; the PoC only claims the demonstrated crash/OOB read. Upstream fix commit 29465588 is on main dated 2026-11-12 and is absent from the latest release tag 1.23."
+  }
+}
