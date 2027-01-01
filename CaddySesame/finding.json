@@ -1,0 +1,63 @@
+{
+  "id": "CaddySesame",
+  "verdict": "confirmed",
+  "repo": "caddyserver/caddy",
+  "commit": "0d98caea58f794f88e709b1bef2880996a471bca",
+  "entry_point": {
+    "file": "caddyconfig/httpcaddyfile/httptype.go",
+    "line": 566,
+    "code": "func (st *ServerType) serversFromPairings("
+  },
+  "critical_operation": {
+    "file": "caddyconfig/httpcaddyfile/httptype.go",
+    "line": 1089,
+    "code": "shield.ClientAuthentication = nil"
+  },
+  "trace": [
+    {
+      "file": "caddyconfig/httpcaddyfile/httptype.go",
+      "line": "849-866",
+      "code": "site blocks with no TLS connection policy of their own may still need an empty policy hoisted above a wildcard policy that requires client authentication ... slices.Sort(specificHosts); emptyConnPolicies = append(emptyConnPolicies, &caddytls.ConnectionPolicy{MatchersRaw: caddy.ModuleMap{\"sni\": caddyconfig.JSON(specificHosts, warnings)}}) — v2.11.9 creates an empty connection policy for a specific hostname such as test.example.com beside a wildcard *.example.com block."
+    },
+    {
+      "file": "caddyconfig/httpcaddyfile/httptype.go",
+      "line": "1030-1079",
+      "code": "clientAuthWildcards[i] = slices.DeleteFunc(names, func(name string) bool { return !strings.Contains(name, \"*\") }) ... for _, ecp := range emptyConnPolicies { ... if slices.ContainsFunc(wildcards, func(name string) bool { return certmagic.MatchWildcard(host, name) }) { shieldedHosts[i] = append(shieldedHosts[i], host) } } — every specific host covered by a wildcard TLS policy with client_authentication is added to shieldedHosts."
+    },
+    {
+      "file": "caddyconfig/httpcaddyfile/httptype.go",
+      "line": "1081-1094",
+      "code": "for i, hosts := range slices.Backward(shieldedHosts) { ... shield := *srv.TLSConnPolicies[i]; shield.ClientAuthentication = nil; shield.MatchersRaw = caddy.ModuleMap{\"sni\": caddyconfig.JSON(slices.Compact(hosts), warnings)}; srv.TLSConnPolicies = slices.Insert(srv.TLSConnPolicies, i, &shield) } — a copy of the wildcard policy with ClientAuthentication removed is inserted ABOVE the wildcard policy. TLS connection policies are first-match, so test.example.com hits the shield and mTLS is no longer required."
+    },
+    {
+      "file": "caddyconfig/httpcaddyfile/httptype.go",
+      "line": "fixed by ee4ddba65396ab05cf9490b0602c315afc1f726f",
+      "code": "The fix deletes the entire `else if specificHosts := ...` branch and tracks `clientAuthOff := cp.ClientAuthentication != nil && !cp.ClientAuthentication.Active()`; only an explicit `client_auth { mode off }` adds a shield (`else if clientAuthOff && len(hosts) > 0 { clientAuthOffPolicies = append(...) }`). With the fix, the wildcard *.example.com policy with require_and_verify is first and applies to test.example.com. builtins.go also adds parsing for `mode off` (leaving ClientAuthentication non-nil but empty to distinguish explicit off from unspecified)."
+    }
+  ],
+  "preconditions": [
+    "Caddy v2.11.9 (latest release) decoding a Caddyfile with a wildcard site that requires mutual TLS, e.g. `*.example.com { tls { client_auth { mode require_and_verify ... } } ... }`",
+    "A more-specific site block for a subdomain under that wildcard, e.g. `test.example.com { respond ... }`, that has no TLS connection settings of its own (the common case where it simply inherits the wildcard certificate)",
+    "Attacker can reach the more-specific hostname's HTTPS endpoint over the network"
+  ],
+  "severity_claim": "high",
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+  "reachable_if_trusted_input": false,
+  "evidence": {
+    "fixed_commit": "ee4ddba65396ab05cf9490b0602c315afc1f726f (PR #8237, merged 2026-12-31; 'httpcaddyfile: preserve wildcard client auth unless explicitly disabled')",
+    "vulnerable_version": "Caddy v2.11.9 (tag v2.11.9 dereferences to 0d98caea58f794f88e709b1bef2880996a471bca, latest public release as of 2026-12-31); caddyconfig/httpcaddyfile/httptype.go still contains the emptyConnPolicies specificHosts branch and shield.ClientAuthentication = nil hoisting loop",
+    "fixed_version": "unreleased master @ ee4ddba65396ab05cf9490b0602c315afc1f726f (2026-12-31); latest public tag remains v2.11.9",
+    "proof_commands": [
+      "bash run.sh"
+    ],
+    "observed_result": "Real Caddy v2.11.9 cmd/caddy binary (commit 0d98caea) adapted Caddyfile with wildcard *.example.com requiring client_auth and test.example.com plain block: TLS connection policies were [0] sni=test.example.com client_authentication=None, [1] sni=*.example.com require_and_verify, [2] catch-all. Against the live vulnerable binary, the Python TLS client sent SNI test.example.com with NO client certificate and received HTTP 200 body 'mTLS-PROTECTED-PANEL'; the same client with a CA-signed client cert also received 200, while SNI foo.example.com without cert was rejected with TLS alert certificate_required. The fixed binary built from ee4ddba adapted to 2 policies: [0] sni=*.example.com require_and_verify, [1] catch-all; the live fixed server rejected test.example.com with NO client certificate with SSLError TLSV13_ALERT_CERTIFICATE_REQUIRED, while the same client with a valid client cert received HTTP 200 'mTLS-PROTECTED-PANEL'.",
+    "real_exploit": {
+      "target": "github.com/caddyserver/caddy v2.11.9 (commit 0d98caea58f794f88e709b1bef2880996a471bca) — the real cmd/caddy binary built from upstream source, running the real Caddyfile adapter (caddyconfig/httpcaddyfile) and real HTTP/TLS server",
+      "driver": "exploit.py",
+      "backend": "the real Caddy HTTPS server started from a Caddyfile with wildcard *.example.com requiring client_auth (mode require_and_verify, trust_pool file ca.pem) and specific test.example.com route; OpenSSL-generated CA/client/wildcard certs; Python ssl client presenting SNI test.example.com with and without the client certificate",
+      "marker": "RESULT: CaddySesame EXPLOITED",
+      "demonstrated": "Real vulnerable Caddy v2.11.9 serves the more-specific test.example.com site over TLS with HTTP 200 'mTLS-PROTECTED-PANEL' to a client that presents NO client certificate, proving the wildcard mTLS requirement is bypassed; the real fixed binary at ee4ddba rejects the same no-certificate handshake with TLS alert certificate_required and still serves test.example.com when a valid client cert is supplied. Differential vuln-vs-fixed on actual binaries, exit 0."
+    },
+    "notes": "Honest G2 nuance: Caddy v2.11.6 release notes documented that a wildcard site's client_auth no longer applies to more specific host blocks (introduced by PR #7920; cited in public issue #8232, filed 2026-10-16). The reporter argued this silently made previously secure configurations public; caddyserver maintainers accepted the security regression and merged fix PR #8237 on 2026-12-31, restoring wildcard client_auth inheritance for specific hosts unless the specific block explicitly sets `client_auth { mode off }`. The fix is unreleased as of latest tag v2.11.9. The PoC's exact Caddyfile shape is the one from issue #8232: wildcard *.example.com with client_auth and a plain more-specific test.example.com block. No CVE/GHSA is referenced by the fix commit."
+  }
+}
